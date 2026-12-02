@@ -33,6 +33,10 @@ class LtiContentFieldsHelperTest {
 
 
         private static final String COMPETENCIES = "\"competencies_v6\":[{\"competencyAreaName\":\"Behavioural\"}]";
+        /** The course fields; they get defaults when missing, so they are never checked here. */
+        private static final String COURSE_FIELDS = "\"externalId\":\"E1\",\"name\":\"N\",\"appIcon\":\"https://a.b/i.png\","
+                + "\"redirectUrl\":\"https://a.b/r\",\"duration\":\"3600\",\"topic\":\"T\",\"description\":\"D\","
+                + "\"objectives\":\"O\"";
 
         private final ObjectMapper mapper = new ObjectMapper();
         private final LtiContentFieldsHelper validator = new LtiContentFieldsHelper(mapper, LtiContentOnboardTestProperties.packaged());
@@ -45,56 +49,84 @@ class LtiContentFieldsHelperTest {
             return (ObjectNode) mapper.readTree(json);
         }
 
-        private CustomException rejected(ObjectNode content) {
-            return assertThrows(CustomException.class, () -> validator.rejectMissingMandatoryFields(content));
+        private CustomException rejected(ObjectNode content, boolean live) {
+            return assertThrows(CustomException.class, () -> validator.rejectMissingMandatoryFields(content, live));
         }
 
         @Test
-        void paidCourseWithTheFormFields_isAccepted() throws Exception {
-            ObjectNode accepted1 = content("{\"courseType\":\"paid\",\"requiredKarmaPoints\":50," + COMPETENCIES + "}");
-            assertDoesNotThrow(() -> validator.rejectMissingMandatoryFields(accepted1));
+        void paidLiveCourseWithEveryField_isAccepted() throws Exception {
+            ObjectNode accepted = content("{" + COURSE_FIELDS + ",\"courseType\":\"paid\",\"requiredKarmaPoints\":50," + COMPETENCIES + "}");
+            assertDoesNotThrow(() -> validator.rejectMissingMandatoryFields(accepted, true));
         }
 
         @Test
         void karmaPointsOfZero_countAsPresent() throws Exception {
-            ObjectNode accepted2 = content("{\"courseType\":\"paid\",\"requiredKarmaPoints\":0," + COMPETENCIES + "}");
-            assertDoesNotThrow(() -> validator.rejectMissingMandatoryFields(accepted2));
+            ObjectNode accepted = content("{" + COURSE_FIELDS + ",\"courseType\":\"paid\",\"requiredKarmaPoints\":0," + COMPETENCIES + "}");
+            assertDoesNotThrow(() -> validator.rejectMissingMandatoryFields(accepted, true));
         }
 
         @Test
-        void freeCourseWithoutKarmaPoints_isAccepted() throws Exception {
-            ObjectNode accepted3 = content("{\"courseType\":\"free\"," + COMPETENCIES + "}");
-            assertDoesNotThrow(() -> validator.rejectMissingMandatoryFields(accepted3));
+        void freeLiveCourseWithoutKarmaPoints_isAccepted() throws Exception {
+            ObjectNode accepted = content("{" + COURSE_FIELDS + ",\"courseType\":\"free\"," + COMPETENCIES + "}");
+            assertDoesNotThrow(() -> validator.rejectMissingMandatoryFields(accepted, true));
         }
 
         @Test
-        void paidCourseWithoutKarmaPoints_isABadRequest() throws Exception {
-            CustomException e = rejected(content("{\"courseType\":\"PAID\"," + COMPETENCIES + "}"));
+        void paidLiveCourseWithoutKarmaPoints_isABadRequest() throws Exception {
+            CustomException e = rejected(content("{" + COURSE_FIELDS + ",\"courseType\":\"PAID\"," + COMPETENCIES + "}"), true);
 
             assertEquals(HttpStatus.BAD_REQUEST, e.getHttpStatusCode());
             assertEquals(Constants.MANDATORY_FIELDS_MISSING + "requiredKarmaPoints", e.getMessage());
         }
 
         @Test
-        void everyMissingField_isReportedInOneMessage() throws Exception {
-            CustomException e = rejected(content("{\"name\":\"x\"}"));
+        void liveCourseWithoutCompetency_isABadRequest() throws Exception {
+            CustomException e = rejected(content("{" + COURSE_FIELDS + ",\"courseType\":\"free\"}"), true);
+
+            assertEquals(Constants.MANDATORY_FIELDS_MISSING + "competencies_v6", e.getMessage());
+        }
+
+        @Test
+        void everyMissingPublishFieldOfALiveCourse_isReportedInOneMessageInTheOrderOfTheFile() throws Exception {
+            CustomException e = rejected(content("{\"name\":\"x\"}"), true);
 
             assertEquals(Constants.MANDATORY_FIELDS_MISSING + "courseType, competencies_v6", e.getMessage());
+        }
+
+        @Test
+        void draftNeedsNothing_theCourseTypeCompetencyAndKarmaPointsAreOnlyForLive() throws Exception {
+            ObjectNode emptyDraft = content("{}");
+            ObjectNode nameOnly = content("{\"name\":\"x\"}");
+
+            assertDoesNotThrow(() -> validator.rejectMissingMandatoryFields(emptyDraft, false));
+            assertDoesNotThrow(() -> validator.rejectMissingMandatoryFields(nameOnly, false));
+        }
+
+        @Test
+        void draftWithoutACourseType_isAcceptedButALiveCourseIsNot() throws Exception {
+            ObjectNode draft = content("{" + COURSE_FIELDS + "}");
+            CustomException live = rejected(content("{" + COURSE_FIELDS + "," + COMPETENCIES + "}"), true);
+
+            assertDoesNotThrow(() -> validator.rejectMissingMandatoryFields(draft, false));
+            assertEquals(Constants.MANDATORY_FIELDS_MISSING + "courseType", live.getMessage());
+        }
+
+        @Test
+        void draftWithTheCourseFields_isAcceptedWithoutCompetencyOrKarmaPoints() throws Exception {
+            ObjectNode paidDraft = content("{" + COURSE_FIELDS + ",\"courseType\":\"paid\"}");
+            ObjectNode freeDraft = content("{" + COURSE_FIELDS + ",\"courseType\":\"free\"}");
+
+            assertDoesNotThrow(() -> validator.rejectMissingMandatoryFields(paidDraft, false));
+            assertDoesNotThrow(() -> validator.rejectMissingMandatoryFields(freeDraft, false));
         }
 
         @Test
         void blankNullAndEmptyValues_countAsMissing() throws Exception {
-            CustomException e = rejected(content("{\"courseType\":\"  \",\"competencies_v6\":[]}"));
+            CustomException e = rejected(content("{" + COURSE_FIELDS + ",\"courseType\":\"  \",\"competencies_v6\":[]}"), true);
 
             assertEquals(Constants.MANDATORY_FIELDS_MISSING + "courseType, competencies_v6", e.getMessage());
-            CustomException withNull = rejected(content("{\"courseType\":\"free\",\"competencies_v6\":null}"));
+            CustomException withNull = rejected(content("{" + COURSE_FIELDS + ",\"courseType\":\"free\",\"competencies_v6\":null}"), true);
             assertEquals(Constants.MANDATORY_FIELDS_MISSING + "competencies_v6", withNull.getMessage());
-        }
-
-        @Test
-        void theDescriptionAndLearningOutcome_areNotCheckedHereBecauseTheyGetDefaults() throws Exception {
-            ObjectNode accepted4 = content("{\"courseType\":\"free\"," + COMPETENCIES + "}");
-            assertDoesNotThrow(() -> validator.rejectMissingMandatoryFields(accepted4));
         }
 
         @Test
@@ -105,10 +137,26 @@ class LtiContentFieldsHelperTest {
 
             ObjectNode freeCourse = content("{\"courseType\":\"free\"}");
             CustomException e = assertThrows(CustomException.class,
-                    () -> custom.rejectMissingMandatoryFields(freeCourse));
+                    () -> custom.rejectMissingMandatoryFields(freeCourse, false));
             assertEquals(Constants.MANDATORY_FIELDS_MISSING + "description, topic", e.getMessage());
-            ObjectNode accepted5 = content("{\"courseType\":\"paid\",\"description\":\"d\"}");
-            assertDoesNotThrow(() -> custom.rejectMissingMandatoryFields(accepted5));
+            ObjectNode accepted = content("{\"courseType\":\"paid\",\"description\":\"d\"}");
+            assertDoesNotThrow(() -> custom.rejectMissingMandatoryFields(accepted, false));
+        }
+
+        @Test
+        void onlyForLive_decidesWhichFieldsADraftNeeds(@TempDir Path directory) throws Exception {
+            Path file = directory.resolve("mandatory.json");
+            Files.writeString(file, "{\"fields\":[{\"name\":\"a\"},{\"name\":\"b\",\"onlyForLive\":true},"
+                    + "{\"name\":\"c\",\"onlyForLive\":false}]}");
+            LtiContentFieldsHelper custom = new LtiContentFieldsHelper(mapper, mandatoryPath(file.toUri().toString()));
+
+            CustomException draft = assertThrows(CustomException.class,
+                    () -> custom.rejectMissingMandatoryFields(mapper.createObjectNode(), false));
+            CustomException live = assertThrows(CustomException.class,
+                    () -> custom.rejectMissingMandatoryFields(mapper.createObjectNode(), true));
+
+            assertEquals(Constants.MANDATORY_FIELDS_MISSING + "a, c", draft.getMessage());
+            assertEquals(Constants.MANDATORY_FIELDS_MISSING + "a, b, c", live.getMessage());
         }
 
         @Test
@@ -157,6 +205,37 @@ class LtiContentFieldsHelperTest {
             Path file = directory.resolve("ltiContentOnboardDefaultValues.json");
             Files.writeString(file, "{\"fields\":[" + fieldsJson + "]}");
             return new LtiContentFieldsHelper(mapper, defaultsPath(file.toUri().toString()));
+        }
+
+        @Test
+        void withoutChecking_addsTheDefaultsButAcceptsAContentThatStillLacksMandatoryFields() throws Exception {
+            ObjectNode content = content("{\"name\":\"Course\"}");
+
+            List<String> added = defaulter.addDefaultsWithoutChecking(content, partner());
+
+            assertTrue(added.contains("externalId"));
+            assertTrue(content.has("objectives"));
+            assertFalse(content.has("courseType"));
+            assertFalse(content.has("requiredKarmaPoints"));
+        }
+
+        @Test
+        void withoutChecking_neverRejectsAndTheStrictVersionStillDoes() throws Exception {
+            ObjectNode lacking = content("{\"name\":\"Course\"}");
+
+            assertDoesNotThrow(() -> defaulter.addDefaultsWithoutChecking(lacking, partner()));
+            ObjectNode lackingToo = content("{\"name\":\"Course\"}");
+            assertThrows(CustomException.class, () -> defaulter.addDefaultsForMissingFields(lackingToo, partner()));
+        }
+
+        @Test
+        void withoutChecking_treatsBlankValuesAsMissingAndAcceptsANullPartner() throws Exception {
+            ObjectNode content = content("{\"name\":\"  \",\"description\":null}");
+
+            defaulter.addDefaultsWithoutChecking(content, null);
+
+            assertEquals("Course name is not available", content.path("name").asText());
+            assertFalse(content.path("description").asText().isBlank());
         }
 
         @Test
