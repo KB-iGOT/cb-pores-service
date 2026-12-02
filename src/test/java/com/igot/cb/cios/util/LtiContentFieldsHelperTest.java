@@ -11,6 +11,8 @@ import com.igot.cb.pores.util.PayloadValidation;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpStatus;
 
 import java.io.InputStream;
@@ -53,21 +55,15 @@ class LtiContentFieldsHelperTest {
             return assertThrows(CustomException.class, () -> validator.rejectMissingMandatoryFields(content, live));
         }
 
-        @Test
-        void paidLiveCourseWithEveryField_isAccepted() throws Exception {
-            ObjectNode accepted = content("{" + COURSE_FIELDS + ",\"courseType\":\"paid\",\"requiredKarmaPoints\":50," + COMPETENCIES + "}");
-            assertDoesNotThrow(() -> validator.rejectMissingMandatoryFields(accepted, true));
-        }
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "\"courseType\":\"paid\",\"requiredKarmaPoints\":50",
+                "\"courseType\":\"paid\",\"requiredKarmaPoints\":0",
+                "\"courseType\":\"free\""})
+        void liveCourseWithThePublishFields_isAccepted_andKarmaPointsOfZeroCountAsPresent(String courseTypeAndKarmaPoints)
+                throws Exception {
+            ObjectNode accepted = content("{" + COURSE_FIELDS + "," + courseTypeAndKarmaPoints + "," + COMPETENCIES + "}");
 
-        @Test
-        void karmaPointsOfZero_countAsPresent() throws Exception {
-            ObjectNode accepted = content("{" + COURSE_FIELDS + ",\"courseType\":\"paid\",\"requiredKarmaPoints\":0," + COMPETENCIES + "}");
-            assertDoesNotThrow(() -> validator.rejectMissingMandatoryFields(accepted, true));
-        }
-
-        @Test
-        void freeLiveCourseWithoutKarmaPoints_isAccepted() throws Exception {
-            ObjectNode accepted = content("{" + COURSE_FIELDS + ",\"courseType\":\"free\"," + COMPETENCIES + "}");
             assertDoesNotThrow(() -> validator.rejectMissingMandatoryFields(accepted, true));
         }
 
@@ -150,10 +146,12 @@ class LtiContentFieldsHelperTest {
                     + "{\"name\":\"c\",\"onlyForLive\":false}]}");
             LtiContentFieldsHelper custom = new LtiContentFieldsHelper(mapper, mandatoryPath(file.toUri().toString()));
 
+            ObjectNode emptyContent = mapper.createObjectNode();
+
             CustomException draft = assertThrows(CustomException.class,
-                    () -> custom.rejectMissingMandatoryFields(mapper.createObjectNode(), false));
+                    () -> custom.rejectMissingMandatoryFields(emptyContent, false));
             CustomException live = assertThrows(CustomException.class,
-                    () -> custom.rejectMissingMandatoryFields(mapper.createObjectNode(), true));
+                    () -> custom.rejectMissingMandatoryFields(emptyContent, true));
 
             assertEquals(Constants.MANDATORY_FIELDS_MISSING + "a, c", draft.getMessage());
             assertEquals(Constants.MANDATORY_FIELDS_MISSING + "a, b, c", live.getMessage());
@@ -222,10 +220,11 @@ class LtiContentFieldsHelperTest {
         @Test
         void withoutChecking_neverRejectsAndTheStrictVersionStillDoes() throws Exception {
             ObjectNode lacking = content("{\"name\":\"Course\"}");
-
-            assertDoesNotThrow(() -> defaulter.addDefaultsWithoutChecking(lacking, partner()));
             ObjectNode lackingToo = content("{\"name\":\"Course\"}");
-            assertThrows(CustomException.class, () -> defaulter.addDefaultsForMissingFields(lackingToo, partner()));
+            JsonNode partner = partner();
+
+            assertDoesNotThrow(() -> defaulter.addDefaultsWithoutChecking(lacking, partner));
+            assertThrows(CustomException.class, () -> defaulter.addDefaultsForMissingFields(lackingToo, partner));
         }
 
         @Test
