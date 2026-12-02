@@ -1,0 +1,19 @@
+{
+  "fields": [
+    {
+      "name": "courseType",
+      "onlyForLive": true
+    },
+    {
+      "name": "requiredKarmaPoints",
+      "onlyWhen": {
+        "courseType": "paid"
+      },
+      "onlyForLive": true
+    },
+    {
+      "name": "competencies_v6",
+      "onlyForLive": true
+    }
+  ]
+}

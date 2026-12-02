@@ -54,6 +54,8 @@ public class Constants {
     public static final String FAILED_CONST = "FAILED";
     public static final String ERROR = "ERROR";
     public static final String REDIS_KEY_PREFIX = "cbpores_";
+    public static final String DEMAND_CREATE_RATE_LIMIT_PREFIX = "demand_create_rate_limit_";
+    public static final String RATE_LIMIT_EXCEEDED = "Rate limit exceeded. Too many requests.";
     public static final String KEYWORD = ".keyword";
     public static final String ASC = "asc";
     public static final String REQUEST_PAYLOAD = "requestPayload";
@@ -371,6 +373,7 @@ public class Constants {
     public static final String CONTENT_PARTNER_CODE_AND_NAME_ALREADY_PRESENT = "Content partnerCode and partnerName already present in DB";
     public static final String CONTENT_PARTNER_NAME_ALREADY_PRESENT = "Content partnerName already present in DB";
     public static final String CONTENT_PARTNER_CODE_ALREADY_PRESENT = "Content partnerCode already present in DB";
+    public static final String CONTENT_PARTNER_CODE_CANNOT_BE_CHANGED = "Content partnerCode cannot be changed";
     public static final String PROVIDER_TIPS = "providerTips";
     public static final String DATA_NOT_PRESENT = "Data not present in DB With given ID";
     public static final String TRANSFORM_CONTENT_JSON ="trasformContentJson";
@@ -394,6 +397,19 @@ public class Constants {
     public static final String USER_WISE_LIMIT_ENABLED = "isUserWiseLimitEnabled";
     public static final String CONCURRENT_LIMIT_ENABLED = "isConcurrentLimitEnabled";
     public static final String ADD_KARMA_POINT_ENABLED = "addKarmaPointEnabled";
+    // Provider licensing (Partner Licensing Administration / Userwise Licence Limit)
+    public static final String LICENCE_TYPE = "licenseType";
+    public static final String LICENCE_CONSUMED_COUNT = "licenseConsumedCount";
+    public static final String LICENCE_TYPE_USER = "User";
+    public static final String LICENCE_TYPE_COURSE = "Course";
+    public static final String LICENCE_TYPE_CANNOT_BE_CHANGED = "licenseType cannot be changed once it has been configured for a provider";
+    // Content partner integration protocol (SAML is the legacy default when absent)
+    public static final String PROTOCOL = "protocol";
+    public static final String PROTOCOL_LTI = "LTI";
+    public static final String LTI_CONFIGURATION = "ltiConfiguration";
+    public static final String ERR_LTI_CONFIGURATION_REQUIRED = "ltiConfiguration is required when protocol is LTI";
+    public static final String ERR_LTI_DEPLOYMENT_ID_UNAVAILABLE = "partnerCode is required to set the LTI deploymentId";
+    public static final String LTI_FIELDS_CANNOT_BE_MODIFIED = " cannot be modified";
     public static final String UPDATED_CONTENT_PARTNER = "updated the content partner";
     public static final String CONTENT_PARTNER_CREATED = "Content partner created successfully";
     public static final String CONTENT_PARTNER_CACHE_DELETE = "during content partner create Deleting cache for partner code {}";
@@ -426,6 +442,12 @@ public class Constants {
     public static final String INVALID_EMAIL = "Invalid email";
     public static final String INVALID_ID_OR_EMAIL = "Invalid Application ID/Email. Please check the ID shared in your confirmation email and try again";
     public static final String DIFFICULTY_LEVEL = "difficultyLevel";
+    public static final String COURSE_TYPE = "courseType";
+    public static final String COURSE_TYPE_PAID = "paid";
+    public static final String COURSE_TYPE_FREE = "free";
+    public static final String COURSE_ENROL_LIMIT = "courseEnrolLimit";
+    public static final String REQUIRED_KARMA_POINTS = "requiredKarmaPoints";
+    public static final String KARMA_POINTS = "karmaPoints";
     public static final String CHANNEL = "channel";
     public static final String ASCENDING = "ASC";
     public static final String ORDER_BY = "orderBy";
@@ -519,6 +541,57 @@ public class Constants {
     public static final String BASIC_PROFILE_CACHE_PREFIX = Constants.USER + ":basicProfile:";
     public static final String STATE_ADMIN = "STATE_ADMIN";
     public static final String BADGE_DETAILS_V1 = "badgeDetails_v1";
+    public static final String COURSES_PUBLISHED_MESSAGE = "%d/%d courses successfully published, please check in the draft content for unpublished courses.";
+    public static final String REQUIRED_KARMA_COINS = "requiredKarmaCoins";
+    public static final String KARMA_COIN_MULTIPLIER = "karmaCoinMultiplier";
+    public static final String COMPATIBILITY_LEVEL = "compatibilityLevel";
+    public static final String LTI_VERSION = "ltiVersion";
+    public static final String LTI_TOOL_ISSUER = "toolIssuer";
+    public static final String LTI_DEPLOYMENT_ID = "deploymentId";
+    public static final String PROVIDER_PREFERENCE = "providerPreference";
+    public static final String USER_GROUP_LICENCE_REBALANCE_FAILED = "Failed to rebalance user group licences; provider not updated";
+
+    // Onboard content V2 API
+    public static final String ONBOARD_V2_API_ID = "api.cios.v2.onboard";
+    public static final String LIVE_STATUS_LOWER_CASE = "live";
+
+    /** Same shape as the ids the content table already holds: prefix, environment, time, shard and a sequence. */
+    public static final String CONTENT_ID_ENVIRONMENT = "1";
+    public static final String CONTENT_ID_SHARD = "1";
+    public static final int CONTENT_ID_TIME_SHIFT = 13;
+
+    /** A draft has no publish time; the content index expects this placeholder. */
+    public static final String PARTNER_LINK = "link";
+    public static final String PARTNER_DOCUMENT_URL = "documentUrl";
+    public static final String DRAFT_PUBLISHED_ON = "0000-00-00 00:00:00.000";
+
+    public static final String PARTNER_CODE_MISSING = "partnerCode is mandatory: send it, or send contentPartner with a partnerCode";
+    public static final String CONTENT_DATA_INVALID = "contentData is mandatory and must be the mapped item returned by the Deep Linking return API";
+    public static final String CONTENT_PARTNER_INCOMPLETE =
+            "contentPartner must be an object with an id and a partnerCode when it is sent";
+    public static final String CONTENT_PARTNER_MISMATCH = "contentPartner.id does not belong to the partner: ";
+    public static final String PARTNER_NOT_FOUND = "No partner found for code: ";
+    public static final String PARTNER_READ_FAILED = "Unable to read the partner details for code: ";
+    public static final String NO_CONTENT_OBJECT = "The contentData does not carry a content object";
+    public static final String KEY_FIELDS_MISSING = "The mapped content does not have mandatory field(s): ";
+    public static final String ONBOARD_FAILED = "Unable to onboard the content";
+
+    public static final String COURSE_TYPE_CHANGED =
+            "courseType cannot be changed for a course that is already onboarded";
+    public static final String ENROL_LIMIT_EXCEEDED =
+            "courseEnrolLimit is above the partner's overAllLimit of %d";
+    public static final String KARMA_BELOW_PARTNER =
+            "requiredKarmaPoints is below the partner's karmaPoints of %d";
+    public static final String SCHEMA_REQUIRED_KEYWORD = "required";
+    public static final String DERIVE_PARTNER_SOURCE_PREFIX = "partner.";
+    public static final String DERIVE_CONTENT_SOURCE_PREFIX = "content.";
+    public static final String MANDATORY_FIELDS_MISSING = "The request is missing mandatory field(s): ";
+    public static final String DERIVE_GENERATED_SOURCE_PREFIX = "generated.";
+    public static final String GENERATED_UUID_SOURCE = "uuid";
+    /** Key of the message in the onboard response result; the v1 onboard API uses the same one. */
+    public static final String ONBOARD_RESULT_MESSAGE_KEY = "ApiResponse";
+    public static final String ONBOARD_NO_COURSES = "At least one course is required in the request";
+    public static final String ONBOARD_EMPTY_COURSE = "A course in the request is empty";
 
     private Constants() {
     }

@@ -605,16 +605,17 @@ public class DesignationServiceImpl implements DesignationService {
         searchCriteria.setStartsWithField(Constants.DESIGNATION);
       }
       searchResult =
-          esUtilService.searchDocuments(Constants.DESIGNATION_INDEX_NAME, searchCriteria);
+          esUtilService.searchDocumentsV2(Constants.DESIGNATION_INDEX_NAME, searchCriteria);
+      redisTemplate.opsForValue()
+              .set(generateRedisJwtTokenKey(searchCriteria), searchResult, searchResultRedisTtl,
+                      TimeUnit.SECONDS);
       response.getResult().put(Constants.RESULT, searchResult);
       createSuccessResponse(response);
       return response;
     } catch (Exception e) {
       createErrorResponse(response, e.getMessage(), HttpStatus.INTERNAL_SERVER_ERROR,
           Constants.FAILED_CONST);
-      redisTemplate.opsForValue()
-          .set(generateRedisJwtTokenKey(searchCriteria), searchResult, searchResultRedisTtl,
-              TimeUnit.SECONDS);
+      log.info("DesignationServiceImpl::searchDesignation::error occurred while searching the designation",response);
       return response;
     }
   }

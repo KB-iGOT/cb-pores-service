@@ -102,6 +102,16 @@
       "minimum": 0
     },
 
+    "licenseType": {
+      "type": "string",
+      "enum": ["User", "Course"]
+    },
+
+    "licenseConsumedCount": {
+      "type": "number",
+      "minimum": 0
+    },
+
     "addKarmaPointEnabled": { "type": "boolean" },
 
     "karmaPoints": {
@@ -116,6 +126,28 @@
       "enum": ["external", "internal"]
     },
     "isTrainingInstitution": {
+      "type": "boolean"
+    },
+    "karmaPointsExemptionEnabled": {
+      "type": "boolean"
+    },
+    "karmaPointsExemption": {
+      "type": "object",
+      "properties": {
+        "group": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "karmaCoinMultiplier": {
+      "type": "number",
+      "minimum": 0
+    },
+    "providerPreference": {
       "type": "boolean"
     }
   },

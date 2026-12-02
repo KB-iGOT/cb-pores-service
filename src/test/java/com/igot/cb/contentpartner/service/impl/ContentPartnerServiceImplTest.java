@@ -1,5 +1,6 @@
 package com.igot.cb.contentpartner.service.impl;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.igot.cb.contentpartner.entity.ContentPartnerEntity;
@@ -18,6 +19,7 @@ import java.sql.Timestamp;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -25,7 +27,6 @@ import org.springframework.data.redis.core.ValueOperations;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
-import org.mockito.MockitoAnnotations;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 
@@ -75,7 +76,18 @@ class ContentPartnerServiceImplTest {
     @Mock
     private SecureRandom secureRandom;
 
+    @Mock
+    private UserGroupLicenceRebalancer userGroupLicenceRebalancer;
+
+    @Mock
+    private LicenceAlertThresholdSync licenceAlertThresholdSync;
+
     private ObjectMapper realObjectMapper = new ObjectMapper();
+
+    @BeforeEach
+    void allowRebalance() {
+        lenient().when(userGroupLicenceRebalancer.rebalanceIfNeeded(anyString(), any(), any())).thenReturn(true);
+    }
 
     private ContentPartnerEntity mockEntity;
     private final String partnerCode = "partner-123";
@@ -311,7 +323,6 @@ class ContentPartnerServiceImplTest {
      */
     @Test
     void test_getContentDetailsByPartnerCode_whenCacheExists(){
-        MockitoAnnotations.openMocks(this);
 
         String cachedJson = "{\"key\":\"value\"}";
         Map<String, Object> cachedData = new HashMap<>();
@@ -342,7 +353,7 @@ class ContentPartnerServiceImplTest {
         assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
         assertEquals(Constants.FAILED, response.getParams().getStatus());
         assertEquals(Constants.INVALID_ID, response.getParams().getErrMsg());
-}
+    }
 
     /**
      * Test case for reading content partner information with an empty ID and cached data.
@@ -636,6 +647,30 @@ class ContentPartnerServiceImplTest {
     }
 
     @Test
+    void testCreatePartner_DefaultsLicenceConsumedCountToZero() throws Exception {
+        ObjectNode input = realObjectMapper.createObjectNode();
+        input.put(Constants.CONTENT_PARTNER_NAME, "New Partner");
+        when(entityRepository.findByContentPartnerName("New Partner")).thenReturn(Optional.empty());
+        when(cbServerProperties.getPartnerCodeChar()).thenReturn("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
+        when(secureRandom.nextInt(anyInt())).thenReturn(0);
+        when(entityRepository.findByPartnerCode(anyString())).thenReturn(Optional.empty());
+        ContentPartnerEntity savedEntity = new ContentPartnerEntity();
+        savedEntity.setId("auto-generated-uuid");
+        savedEntity.setData(input);
+        ArgumentCaptor<ContentPartnerEntity> captor = ArgumentCaptor.forClass(ContentPartnerEntity.class);
+        when(entityRepository.save(captor.capture())).thenReturn(savedEntity);
+        when(objectMapper.convertValue(any(), eq(Map.class))).thenReturn(new HashMap<>());
+        when(cbServerProperties.getElasticContentJsonPath()).thenReturn("path");
+
+        ApiResponse response = contentPartnerService.createContentPartner(input);
+
+        assertEquals(HttpStatus.OK, response.getResponseCode());
+        JsonNode savedData = captor.getValue().getData();
+        assertEquals(0, savedData.path(Constants.LICENCE_CONSUMED_COUNT).asInt());
+        assertTrue(savedData.path(Constants.LICENCE_TYPE).isMissingNode());
+    }
+
+    @Test
     void testCreatePartner_RegeneratesPartnerCodeIfExists() throws Exception {
         // Arrange
         ObjectNode input = realObjectMapper.createObjectNode();
@@ -774,7 +809,101 @@ class ContentPartnerServiceImplTest {
         assertEquals(HttpStatus.OK, resp.getResponseCode());
         verify(entityRepository).save(any(ContentPartnerEntity.class));
         verify(esUtilService).updateDocument(eq(Constants.CONTENT_PROVIDER_INDEX_NAME), eq(Constants.INDEX_TYPE), eq("id-123"), anyMap(), anyString());
+        verify(userGroupLicenceRebalancer).rebalanceIfNeeded("id-123", existingData, dataNode);
+        verify(licenceAlertThresholdSync).syncIfLimitChanged("id-123", existingData, dataNode);
     }
+
+    @Test
+    void testUpdateContentPartner_RebalanceFails_NotSaved() {
+        ObjectNode dataNode = realObjectMapper.createObjectNode();
+        dataNode.put(Constants.CONTENT_PARTNER_NAME, "UpdatedName");
+        dataNode.put(Constants.OVER_ALL_LIMIT, 50);
+
+        ObjectNode request = realObjectMapper.createObjectNode();
+        request.put(Constants.ID, "id-123");
+        request.set(Constants.DATA, dataNode);
+
+        ContentPartnerEntity existing = new ContentPartnerEntity();
+        existing.setId("id-123");
+        ObjectNode existingData = realObjectMapper.createObjectNode();
+        existingData.put(Constants.PROVIDER_PREFERENCE, true);
+        existingData.put(Constants.OVER_ALL_LIMIT, 100);
+        existing.setData(existingData);
+
+        when(entityRepository.findById("id-123")).thenReturn(Optional.of(existing));
+        when(entityRepository.findByContentPartnerName("UpdatedName")).thenReturn(Optional.empty());
+        when(userGroupLicenceRebalancer.rebalanceIfNeeded("id-123", existingData, dataNode)).thenReturn(false);
+
+        ApiResponse resp = contentPartnerService.createOrUpdate(request);
+
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, resp.getResponseCode());
+        assertEquals(Constants.FAILED, resp.getParams().getStatus());
+        assertEquals(Constants.USER_GROUP_LICENCE_REBALANCE_FAILED, resp.getParams().getErrMsg());
+        verify(entityRepository, never()).save(any());
+        verifyNoInteractions(licenceAlertThresholdSync);
+    }
+    @Test
+    void testUpdateContentPartner_LicenceTypeChange_Rejected() {
+        ObjectNode dataNode = realObjectMapper.createObjectNode();
+        dataNode.put(Constants.CONTENT_PARTNER_NAME, "UpdatedName");
+        dataNode.put(Constants.LICENCE_TYPE, Constants.LICENCE_TYPE_COURSE);
+
+        ObjectNode request = realObjectMapper.createObjectNode();
+        request.put(Constants.ID, "id-123");
+        request.set(Constants.DATA, dataNode);
+
+        ContentPartnerEntity existing = new ContentPartnerEntity();
+        existing.setId("id-123");
+        ObjectNode existingData = realObjectMapper.createObjectNode();
+        existingData.put(Constants.PARTNERCODE, "PCODE");
+        existingData.put(Constants.LICENCE_TYPE, Constants.LICENCE_TYPE_USER);
+        existing.setData(existingData);
+
+        when(entityRepository.findById("id-123")).thenReturn(Optional.of(existing));
+        when(entityRepository.findByContentPartnerName("UpdatedName")).thenReturn(Optional.empty());
+
+        ApiResponse resp = contentPartnerService.createOrUpdate(request);
+
+        assertEquals(HttpStatus.BAD_REQUEST, resp.getResponseCode());
+        assertEquals(Constants.FAILED, resp.getParams().getStatus());
+        assertEquals(Constants.LICENCE_TYPE_CANNOT_BE_CHANGED, resp.getParams().getErrMsg());
+        verify(entityRepository, never()).save(any());
+    }
+
+    @Test
+    void testUpdateContentPartner_SameLicenceType_Allowed() throws Exception {
+        ObjectNode dataNode = realObjectMapper.createObjectNode();
+        dataNode.put(Constants.CONTENT_PARTNER_NAME, "UpdatedName");
+        dataNode.put(Constants.LICENCE_TYPE, Constants.LICENCE_TYPE_USER);
+
+        ObjectNode request = realObjectMapper.createObjectNode();
+        request.put(Constants.ID, "id-123");
+        request.set(Constants.DATA, dataNode);
+
+        ContentPartnerEntity existing = new ContentPartnerEntity();
+        existing.setId("id-123");
+        ObjectNode existingData = realObjectMapper.createObjectNode();
+        existingData.put(Constants.PARTNERCODE, "PCODE");
+        existingData.put(Constants.LICENCE_TYPE, Constants.LICENCE_TYPE_USER);
+        existing.setData(existingData);
+
+        when(entityRepository.findById("id-123")).thenReturn(Optional.of(existing));
+        when(entityRepository.findByContentPartnerName("UpdatedName")).thenReturn(Optional.empty());
+        ContentPartnerEntity saved = new ContentPartnerEntity();
+        saved.setId("id-123");
+        saved.setData(dataNode);
+        when(entityRepository.save(any(ContentPartnerEntity.class))).thenReturn(saved);
+        when(objectMapper.convertValue(any(), any(com.fasterxml.jackson.core.type.TypeReference.class)))
+                .thenReturn(new HashMap<>());
+        when(objectMapper.convertValue(any(), eq(Map.class))).thenReturn(new HashMap<>());
+        when(cbServerProperties.getElasticContentJsonPath()).thenReturn("elastic-path");
+
+        ApiResponse resp = contentPartnerService.createOrUpdate(request);
+
+        assertEquals(HttpStatus.OK, resp.getResponseCode());
+        verify(entityRepository).save(any(ContentPartnerEntity.class));
+    }
+
     @Test
     void testUpdateContentPartner_NotFound_ReturnsBadRequest() {
         ObjectNode dataNode = realObjectMapper.createObjectNode();

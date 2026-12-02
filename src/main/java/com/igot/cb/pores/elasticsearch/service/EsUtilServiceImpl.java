@@ -580,7 +580,8 @@ public class EsUtilServiceImpl implements EsUtilService {
     @Override
     public SearchResult searchDocumentsV2(String esIndexName, SearchCriteria searchCriteria) {
 
-        SearchRequest.Builder searchRequestBuilder = buildSearchRequestV2(searchCriteria);
+        SearchRequest.Builder searchRequestBuilder =
+                buildSearchRequestV2(esIndexName, searchCriteria);
         searchRequestBuilder.index(esIndexName);
 
         try {
@@ -614,19 +615,25 @@ public class EsUtilServiceImpl implements EsUtilService {
         }
     }
 
-    private SearchRequest.Builder buildSearchRequestV2(SearchCriteria searchCriteria) {
+    private SearchRequest.Builder buildSearchRequestV2(
+            String esIndexName, SearchCriteria searchCriteria) {
         BoolQuery.Builder boolQuery = buildFilterQueryV2(searchCriteria.getFilterCriteriaMap());
         if (isNotBlank(searchCriteria.getStartsWith()) &&
                 isNotBlank(searchCriteria.getStartsWithField())) {
             boolQuery.must(Query.of(q -> q.prefix(p -> p
-                    .field(searchCriteria.getStartsWithField())
+                    .field(resolveField(searchCriteria.getStartsWithField()))
                     .value(searchCriteria.getStartsWith())
             )));
         }
-        addQueryStringToFilterV2(searchCriteria.getSearchString(), boolQuery);
+        addQueryStringToFilterV2(
+                searchCriteria.getSearchString(), boolQuery, esIndexName);
 
         SearchRequest.Builder builder = new SearchRequest.Builder();
         builder.query(boolQuery.build()._toQuery());
+        if (Constants.DESIGNATION_INDEX_NAME.equals(esIndexName)
+                && isNotBlank(searchCriteria.getSearchString())) {
+            builder.sort(s -> s.score(score -> score.order(SortOrder.Desc)));
+        }
         addSortV2(searchCriteria, builder);
         addRequestedFieldsToSearchSourceBuilder(searchCriteria, builder);
         addFacetsV2(searchCriteria.getFacets(), builder);
@@ -824,14 +831,58 @@ public class EsUtilServiceImpl implements EsUtilService {
         builder.aggregations(aggs);
     }
 
-    private void addQueryStringToFilterV2(String searchString, BoolQuery.Builder boolQueryBuilder) {
+    private void addQueryStringToFilterV2(
+            String searchString, BoolQuery.Builder boolQueryBuilder, String esIndexName) {
 
         if (!isNotBlank(searchString)) {
             return;
         }
+
+        boolean isDesignationSearch = Constants.DESIGNATION_INDEX_NAME.equals(esIndexName);
         String trimmedSearch = searchString.trim();
-        Map<String, Float> fieldsWithBoost =
-                parseBoostConfig(cbServerProperties.getSearchFieldsWithBoost());
+        if (isDesignationSearch) {
+            String normalizedSearch = trimmedSearch.toLowerCase(Locale.ROOT);
+
+            // 1. Exact designation match — highest priority
+            boolQueryBuilder.should(Query.of(q -> q.term(t -> t
+                    .field(Constants.DESIGNATION)
+                    .value(normalizedSearch)
+                    .boost(cbServerProperties.getDesignationExactMatchBoost())
+            )));
+
+            // 2. Prefix match on designation
+            boolQueryBuilder.should(Query.of(q -> q.prefix(p -> p
+                    .field(Constants.DESIGNATION)
+                    .value(normalizedSearch)
+                    .boost(10.0f)
+                    .rewrite("constant_score")
+            )));
+
+            // 3. Partial/contains match on designation
+            String escapedSearch = normalizedSearch
+                    .replace("\\", "\\\\")
+                    .replace("*", "\\*")
+                    .replace("?", "\\?");
+            boolQueryBuilder.should(Query.of(q -> q.wildcard(w -> w
+                    .field(Constants.DESIGNATION)
+                    .value("*" + escapedSearch + "*")
+                    .boost(5.0f)
+                    .rewrite("constant_score")
+            )));
+
+            // 4. Match searchTags
+            boolQueryBuilder.should(Query.of(q -> q.multiMatch(m -> m
+                    .query(normalizedSearch)
+                    .fields("searchTags")
+                    .type(TextQueryType.MostFields)
+                    .boost(7.0f)
+            )));
+            boolQueryBuilder.minimumShouldMatch("1");
+            return;
+        }
+
+        String boostConfig = cbServerProperties.getSearchFieldsWithBoost();
+        Map<String, Float> fieldsWithBoost = parseBoostConfig(boostConfig);
         if (fieldsWithBoost.isEmpty()) {
             log.warn("No search fields configured");
             return;

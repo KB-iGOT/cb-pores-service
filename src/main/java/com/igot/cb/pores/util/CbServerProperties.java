@@ -73,6 +73,27 @@ public class CbServerProperties {
   @Value("${partner.code.characters}")
   private String partnerCodeChar;
 
+  @Value("${partner.code.max.attempts:3}")
+  private int partnerCodeMaxAttempts;
+
+  @Value("${partner.code.length:5}")
+  private int partnerCodeLength;
+
+  @Value("${content.partner.v2.update.validation.schema.path}")
+  private String contentPartnerV2ValidationSchemaPath;
+
+  @Value("${content.partner.v2.create.validation.schema.path}")
+  private String contentPartnerV2CreateValidationSchemaPath;
+
+  @Value("${lti.version:1.3}")
+  private String ltiVersion;
+
+  @Value("${lti.tool.issuer:}")
+  private String ltiToolIssuer;
+
+  @Value("${content.partner.search.cache.key:demand_search_result}")
+  private String contentPartnerSearchCacheKey;
+
   public List<String> getBookmarkDuplicateNotAllowedCategory() {
     return Arrays.asList(bookmarkDuplicateNotAllowedCategory.split(","));
   }
@@ -197,6 +218,36 @@ public class CbServerProperties {
 
     @Value("${search.fields.with.boost}")
     private String searchFieldsWithBoost;
+
+    @Value("${search.fields.with.boost.designation:searchTags:5.0}")
+    private String designationSearchFieldsWithBoost;
+
+    @Value("${search.designation.exact.match.boost:100}")
+    private float designationExactMatchBoost;
+
+    @Value("${max.demand.create.byuser:100}")
+    private int maxDemandCreateByUser;
+
+    @Value("${max.demand.create.byuser.ttl:3600}")
+    private int maxDemandCreateByUserTtl;
+
+    @Value("${ext.course.compatibility.level}")
+    private int extCourseCompatibilityLevel;
+
+    @Value("${cb.ext.course.service.host}")
+    private String cbExtCourseServiceHost;
+
+    @Value("${provider.access.settings.rebalance.path}")
+    private String providerAccessSettingsRebalancePath;
+
+    @Value("${lti.content.onboard.default.values.path}")
+    private String ltiContentOnboardDefaultValuesPath;
+
+    @Value("${lti.content.onboard.mandatory.fields.path}")
+    private String ltiContentOnboardMandatoryFieldsPath;
+
+    @Value("${provider.licence.alert.sync.path}")
+    private String providerLicenceAlertSyncPath;
 
     public List<String> getOrgHierarchyCreateRequiredRoles() {
       return Arrays.asList(orgHierarchyCreateRoles.split(","));
