@@ -37,6 +37,8 @@ class CiosContentServiceImplV2Test {
     private static final String MAPPED_ITEM = """
             {"content":{"name":"Data Analysis with R Programming","description":"A course description",
              "redirectUrl":"https://www.coursera.org/api/rest/v1/tool-lti/launch","externalId":"joRZVwp9Eeun_RJEc0KNDw",
+             "appIcon":"https://www.coursera.org/icon.png","duration":"10800","topic":"Data Science",
+             "summary":"A short summary","objectives":"What the learner will be able to do",
              "providerCustomClaim":{"link_type":"COURSE","course_id":"joRZVwp9Eeun_RJEc0KNDw"}}}
             """;
 
@@ -77,6 +79,7 @@ class CiosContentServiceImplV2Test {
         request.setContentData(mapper.readTree(MAPPED_ITEM));
         request.setCourseType("paid");
         request.setRequiredKarmaPoints(50);
+        request.setDifficultyLevel("Beginner");
         request.setCompetenciesV6(mapper.readTree("[{\"competencyAreaName\":\"Behavioural\"}]"));
         return request;
     }
@@ -129,20 +132,96 @@ class CiosContentServiceImplV2Test {
     }
 
     @Test
-    void missingMandatoryFields_areCompletedAndTheResponseDoesNotListThem() throws Exception {
+    void courseFieldsAreSavedAsSent_andTheResponseDoesNotListAnything() throws Exception {
         partnerExists();
 
         ApiResponse response = onboard(request("draft"));
 
         assertFalse(response.getResult().containsKey("defaultedFields"));
         JsonNode content = savedAsDraft().path("content");
-        assertFalse(content.path("objectives").asText().isBlank());
+        assertEquals("What the learner will be able to do", content.path("objectives").asText());
         assertEquals("paid", content.path("courseType").asText());
         assertEquals(50, content.path("requiredKarmaPoints").asInt());
+        assertEquals("10800", content.path("duration").asText());
+        assertEquals("Data Science", content.path("topic").asText());
+        assertEquals("A short summary", content.path("summary").asText());
+        assertEquals("Beginner", content.path("difficultyLevel").asText());
+        assertEquals(0, content.path("courseEnrolLimit").asInt(-1));
+        assertFalse(content.has("source"));
+    }
+
+    @Test
+    void draftWithMissingCourseFields_getsTheDefaultsAndIsSaved() throws Exception {
+        partnerExists();
+        OnboardContentV2Request request = request("draft");
+        request.setCourseType(null);
+        request.setRequiredKarmaPoints(null);
+        request.setCompetenciesV6(null);
+        request.setContentData(mapper.readTree("{\"content\":{\"providerCustomClaim\":{\"course_id\":\"c1\"}}}"));
+
+        ApiResponse response = onboard(request);
+
+        assertEquals(HttpStatus.OK, response.getResponseCode());
+        JsonNode content = savedAsDraft().path("content");
+        assertFalse(content.path("externalId").asText().isBlank());
+        assertEquals("Course name is not available", content.path("name").asText());
+        assertEquals("https://moodle.example.org/", content.path("redirectUrl").asText());
+        assertEquals("https://portal.example.org/logo.png", content.path("appIcon").asText());
+        assertEquals("Description is not available", content.path("description").asText());
+        assertEquals("Objectives are not available", content.path("objectives").asText());
         assertEquals("3600", content.path("duration").asText());
         assertEquals("General", content.path("topic").asText());
+        assertEquals(0, content.path("courseEnrolLimit").asInt(-1));
+        assertEquals("c1", content.path("providerCustomClaim").path("course_id").asText());
+    }
+
+    @Test
+    void liveWithMissingCourseFields_getsTheDefaultsAndIsPublished() throws Exception {
+        partnerExists();
+        OnboardContentV2Request request = request("live");
+        request.setContentData(mapper.readTree("{\"content\":{\"providerCustomClaim\":{\"course_id\":\"c1\"}}}"));
+
+        ApiResponse response = onboard(request);
+
+        assertEquals(HttpStatus.OK, response.getResponseCode());
+        assertEquals(String.format(Constants.COURSES_PUBLISHED_MESSAGE, 1, 1),
+                response.getResult().get(Constants.ONBOARD_RESULT_MESSAGE_KEY));
+        JsonNode content = published().path("content");
+        assertEquals("Course name is not available", content.path("name").asText());
+        assertEquals("3600", content.path("duration").asText());
+        assertEquals("General", content.path("topic").asText());
+    }
+
+    @Test
+    void draftWithoutACourseTypeSummaryOrDifficultyLevel_isSaved() throws Exception {
+        partnerExists();
+        OnboardContentV2Request request = request("draft");
+        request.setCourseType(null);
+        request.setDifficultyLevel(null);
+        request.setContentData(mapper.readTree(MAPPED_ITEM.replace("\"summary\":\"A short summary\",", "")));
+
+        ApiResponse response = onboard(request);
+
+        assertEquals(HttpStatus.OK, response.getResponseCode());
+        JsonNode content = savedAsDraft().path("content");
+        assertFalse(content.has("courseType"));
         assertFalse(content.has("summary"));
-        assertFalse(content.has("source"));
+        assertFalse(content.has("difficultyLevel"));
+    }
+
+    @Test
+    void difficultyLevelAndCourseTypeSentByTheRequest_countAsPresent() throws Exception {
+        partnerExists();
+        OnboardContentV2Request request = request("draft");
+        request.setDifficultyLevel("Advanced");
+        request.setCourseType("free");
+
+        ApiResponse response = onboard(request);
+
+        assertEquals(HttpStatus.OK, response.getResponseCode());
+        JsonNode content = savedAsDraft().path("content");
+        assertEquals("Advanced", content.path("difficultyLevel").asText());
+        assertEquals("free", content.path("courseType").asText());
     }
 
     @Test
@@ -325,50 +404,70 @@ class CiosContentServiceImplV2Test {
     }
 
     @Test
-    void requestWithoutThePublishFormFields_isABadRequestForDraftAndLiveAndAddsNothing() throws Exception {
+    void liveRequestWithoutThePublishFormFields_isABadRequestAndNothingIsPublished() throws Exception {
         partnerExists();
-        for (String status : List.of("draft", "live")) {
-            OnboardContentV2Request request = request(status);
-            request.setCourseType(null);
-            request.setRequiredKarmaPoints(null);
-            request.setCompetenciesV6(null);
+        OnboardContentV2Request request = request("live");
+        request.setCourseType(null);
+        request.setRequiredKarmaPoints(null);
+        request.setCompetenciesV6(null);
 
-            ApiResponse response = onboard(request);
+        ApiResponse response = onboard(request);
 
-            assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
-            assertEquals(Constants.MANDATORY_FIELDS_MISSING + "courseType, competencies_v6",
-                    response.getParams().getErrMsg());
-        }
+        assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
+        assertEquals(Constants.MANDATORY_FIELDS_MISSING + "courseType, competencies_v6", response.getParams().getErrMsg());
         verifyNoInteractions(coursePublisher, countUpdater);
     }
 
     @Test
-    void paidCourseWithoutKarmaPoints_isABadRequestButAFreeCourseIsNot() throws Exception {
+    void draftWithoutCompetencyOrKarmaPoints_isSaved() throws Exception {
         partnerExists();
-        OnboardContentV2Request paid = request("draft");
+        OnboardContentV2Request request = request("draft");
+        request.setRequiredKarmaPoints(null);
+        request.setCompetenciesV6(null);
+
+        ApiResponse response = onboard(request);
+
+        assertEquals(HttpStatus.OK, response.getResponseCode());
+        JsonNode content = savedAsDraft().path("content");
+        assertEquals("paid", content.path("courseType").asText());
+        assertFalse(content.has("requiredKarmaPoints"));
+        assertFalse(content.has("competencies_v6"));
+        verify(countUpdater).updateCourseCounts(PARTNER_CODE);
+    }
+
+    @Test
+    void paidLiveCourseWithoutKarmaPoints_isABadRequestButAFreeOrADraftOneIsNot() throws Exception {
+        partnerExists();
+        OnboardContentV2Request paid = request("live");
         paid.setRequiredKarmaPoints(null);
-        OnboardContentV2Request free = request("draft");
+        OnboardContentV2Request free = request("live");
         free.setCourseType("free");
         free.setRequiredKarmaPoints(null);
+        OnboardContentV2Request paidDraft = request("draft");
+        paidDraft.setRequiredKarmaPoints(null);
 
         ApiResponse paidResponse = onboard(paid);
         ApiResponse freeResponse = onboard(free);
+        ApiResponse draftResponse = onboard(paidDraft);
 
         assertEquals(HttpStatus.BAD_REQUEST, paidResponse.getResponseCode());
         assertEquals(Constants.MANDATORY_FIELDS_MISSING + "requiredKarmaPoints", paidResponse.getParams().getErrMsg());
         assertEquals(HttpStatus.OK, freeResponse.getResponseCode());
+        assertEquals(HttpStatus.OK, draftResponse.getResponseCode());
     }
 
     @Test
     void publishFormFieldsAlreadyInTheContent_countAsPresent() throws Exception {
         partnerExists();
-        OnboardContentV2Request request = request("draft");
+        OnboardContentV2Request request = request("live");
         request.setCourseType(null);
         request.setRequiredKarmaPoints(null);
         request.setCompetenciesV6(null);
+        request.setDifficultyLevel(null);
         request.setContentData(mapper.readTree("""
-                {"content":{"name":"N","externalId":"E1","redirectUrl":"https://a.b/c","courseType":"paid",
-                 "requiredKarmaPoints":5,"competencies_v6":[{"competencyAreaName":"Functional"}]}}
+                {"content":{"name":"N","externalId":"E1","redirectUrl":"https://a.b/c","appIcon":"https://a.b/i.png",
+                 "duration":"60","topic":"T","description":"D","summary":"S","difficultyLevel":"Beginner","objectives":"O",
+                 "courseType":"paid","requiredKarmaPoints":5,"competencies_v6":[{"competencyAreaName":"Functional"}]}}
                 """));
 
         ApiResponse response = onboard(request);
@@ -391,22 +490,6 @@ class CiosContentServiceImplV2Test {
         assertEquals("Behavioural", content.path("competencies_v6").get(0).path("competencyAreaName").asText());
         assertTrue(content.path("badgeDetails_v1").path("badge").asBoolean());
         assertEquals("Beginner", content.path("difficultyLevel").asText());
-    }
-
-    @Test
-    void transformFieldsTheContentLacks_getDefaultsEvenWithoutNameIdOrLink() throws Exception {
-        partnerExists();
-        OnboardContentV2Request request = request("draft");
-        request.setContentData(mapper.readTree("{\"content\":{\"providerCustomClaim\":{\"course_id\":\"c1\"}}}"));
-
-        ApiResponse response = onboard(request);
-
-        assertEquals(HttpStatus.OK, response.getResponseCode());
-        JsonNode content = savedAsDraft().path("content");
-        assertFalse(content.path("externalId").asText().isBlank());
-        assertFalse(content.path("name").asText().isBlank());
-        assertEquals("https://moodle.example.org/", content.path("redirectUrl").asText());
-        assertEquals("c1", content.path("providerCustomClaim").path("course_id").asText());
     }
 
     @Test

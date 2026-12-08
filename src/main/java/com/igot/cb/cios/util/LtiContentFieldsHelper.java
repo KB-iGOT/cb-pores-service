@@ -29,9 +29,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  * code. The service calls its three public methods in this order:
  *
  * <ol>
- *   <li>{@link #rejectMissingMandatoryFields}: the fields the publish form makes mandatory must be in the request,
- *       otherwise a 400. Nothing is added for them. The fields are listed in
- *       the mandatory fields file (property lti.content.onboard.mandatory.fields.path).</li>
+ *   <li>{@link #rejectMissingMandatoryFields}: the mandatory fields must be in the request, otherwise a 400. Nothing
+ *       is added for them. The course fields are mandatory for a draft and for a live course; the fields marked
+ *       {@code onlyForLive} only to publish. The fields are listed in the mandatory fields file (property
+ *       lti.content.onboard.mandatory.fields.path).</li>
  *   <li>{@link #addDefaultsForMissingFields}: the fields of the Transform Content form that the partner did not send
  *       get a default, so they never cause a 400. The defaults are listed in the default values file (property lti.content.onboard.default.values.path).
  *       Each entry has a {@code useDefault} flag, an optional {@code value} and optional {@code derive} sources such as
@@ -79,11 +80,12 @@ public class LtiContentFieldsHelper {
 
     /**
      * @param content the course content with everything the request sent already applied
+     * @param live    true when the course is to be published, which also needs the fields marked {@code onlyForLive}
      * @throws CustomException with status 400 naming every mandatory field that is missing
      */
-    public void rejectMissingMandatoryFields(ObjectNode content) {
+    public void rejectMissingMandatoryFields(ObjectNode content, boolean live) {
         List<String> missing = mandatoryFields.stream()
-                .filter(field -> field.appliesTo(content))
+                .filter(field -> field.appliesTo(content, live))
                 .map(MandatoryField::name)
                 .filter(name -> isMissingMandatoryValue(content.path(name)))
                 .toList();
@@ -114,11 +116,23 @@ public class LtiContentFieldsHelper {
      * @throws CustomException with status 400 when a mandatory field is still missing after the defaults were added
      */
     public List<String> addDefaultsForMissingFields(ObjectNode content, JsonNode partnerData) {
-        JsonNode partner = partnerData == null ? MissingNode.getInstance() : partnerData;
-        removeEmptyValues(content);
-        List<String> added = addConfiguredDefaults(content, partner);
+        List<String> added = addDefaultsWithoutChecking(content, partnerData);
         rejectMandatoryFieldsStillMissing(content);
         return added;
+    }
+
+    /**
+     * Adds the default for every listed field the content lacks, and leaves it at that: nothing is rejected when a
+     * mandatory field is still missing. Used for a draft, which is saved as it is, like in v1.
+     *
+     * @param content     the transformed content object, completed in place
+     * @param partnerData the partner's {@code data} node, used by {@code derive} sources; may be null
+     * @return the names of the fields that were added
+     */
+    public List<String> addDefaultsWithoutChecking(ObjectNode content, JsonNode partnerData) {
+        JsonNode partner = partnerData == null ? MissingNode.getInstance() : partnerData;
+        removeEmptyValues(content);
+        return addConfiguredDefaults(content, partner);
     }
 
     /**
@@ -312,10 +326,11 @@ public class LtiContentFieldsHelper {
     /**
      * One mandatory field of the request.
      *
-     * @param name     the content field
-     * @param onlyWhen optional conditions, each a field and the value it must have for this entry to apply
+     * @param name        the content field
+     * @param onlyWhen    optional conditions, each a field and the value it must have for this entry to apply
+     * @param onlyForLive true when the field is only mandatory to publish, false (the default) when a draft needs it too
      */
-    record MandatoryField(String name, Map<String, String> onlyWhen) {
+    record MandatoryField(String name, Map<String, String> onlyWhen, boolean onlyForLive) {
 
         MandatoryField {
             if (StringUtils.isBlank(name)) {
@@ -324,8 +339,8 @@ public class LtiContentFieldsHelper {
             onlyWhen = onlyWhen == null ? Map.of() : Map.copyOf(onlyWhen);
         }
 
-        boolean appliesTo(JsonNode content) {
-            return onlyWhen.entrySet().stream()
+        boolean appliesTo(JsonNode content, boolean live) {
+            return (live || !onlyForLive) && onlyWhen.entrySet().stream()
                     .allMatch(condition -> condition.getValue().equalsIgnoreCase(content.path(condition.getKey()).asText("")));
         }
     }

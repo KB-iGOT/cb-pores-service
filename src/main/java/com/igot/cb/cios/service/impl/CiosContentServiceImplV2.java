@@ -100,8 +100,7 @@ public class CiosContentServiceImplV2 implements CiosContentServiceV2 {
         validateSentContentPartner(request, partner);
         ObjectNode content = contentFromRequest(request);
         applyFieldsSentByRequest(content, request);
-        ltiContentFieldsHelper.rejectMissingMandatoryFields(content);
-        List<String> defaultedFields = ltiContentFieldsHelper.addDefaultsForMissingFields(content, partner.path(Constants.DATA));
+        List<String> defaultedFields = completeContent(content, partner, status);
         log.info("CiosContentServiceImplV2::onboardCourse: externalId {} completed with defaults for {}",
                 content.path(Constants.EXTERNAL_ID).asText(), defaultedFields);
         Timestamp now = new Timestamp(System.currentTimeMillis());
@@ -113,6 +112,21 @@ public class CiosContentServiceImplV2 implements CiosContentServiceV2 {
         log.info("CiosContentServiceImplV2::onboardCourse: externalId {} saved as {} with contentId {}",
                 content.path(Constants.EXTERNAL_ID).asText(), status, content.path(Constants.CONTENT_ID).asText());
         return isLive(status);
+    }
+
+    /**
+     * Refuses the course when a mandatory field is missing: the course fields for a draft and for a live course, and
+     * the publish fields (competency, karma points of a paid course) only for a live one. Then adds the defaults for
+     * what is still missing. A draft is not checked against the live schema, since it is not published yet.
+     *
+     * @return the names of the fields that were added
+     */
+    private List<String> completeContent(ObjectNode content, JsonNode partner, String status) {
+        boolean live = isLive(status);
+        ltiContentFieldsHelper.rejectMissingMandatoryFields(content, live);
+        return live
+                ? ltiContentFieldsHelper.addDefaultsForMissingFields(content, partner.path(Constants.DATA))
+                : ltiContentFieldsHelper.addDefaultsWithoutChecking(content, partner.path(Constants.DATA));
     }
 
     private void validateRequest(OnboardContentV2Request request) {
