@@ -29,7 +29,7 @@ public class CiosController {
     }
 
     @PostMapping(value = "/v1/search/content")
-    public ResponseEntity<?> searchContent(@RequestBody SearchCriteria searchCriteria,
+    public ResponseEntity<SearchResult> searchContent(@RequestBody SearchCriteria searchCriteria,
                                            @RequestHeader(value = Constants.X_AUTH_TOKEN, required = false) String authToken,
                                            @RequestHeader(value = Constants.X_CHANNEL_ID, required = false) String channel) {
         SearchResult searchResult = ciosContentService.searchCotent(searchCriteria, authToken, channel);
