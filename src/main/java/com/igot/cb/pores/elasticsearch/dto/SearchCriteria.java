@@ -1,5 +1,6 @@
 package com.igot.cb.pores.elasticsearch.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,4 +37,9 @@ public class SearchCriteria {
     private String startsWith;
 
     private String startsWithField;
+
+    // Telemetry correlation data ({id, type} or a list of them). Write-only, so it is read from the
+    // request but never serialized into the search cache key.
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    private Object cdata;
 }

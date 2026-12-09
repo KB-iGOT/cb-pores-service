@@ -14,6 +14,9 @@ import java.util.List;
 public interface CiosContentService {
     SearchResult searchCotent(SearchCriteria searchCriteria);
 
+    /** Content search for the API: runs the search, then pushes the SEARCH telemetry event. */
+    SearchResult searchCotent(SearchCriteria searchCriteria, String authToken, String channel);
+
     Object fetchDataByContentId(String contentId);
 
     Object deleteContent(String contentId);
