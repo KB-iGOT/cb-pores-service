@@ -6,6 +6,7 @@ import com.igot.cb.cios.dto.ObjectDto;
 import com.igot.cb.cios.service.CiosContentService;
 import com.igot.cb.pores.elasticsearch.dto.SearchCriteria;
 import com.igot.cb.pores.elasticsearch.dto.SearchResult;
+import com.igot.cb.pores.util.Constants;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -28,8 +29,10 @@ public class CiosController {
     }
 
     @PostMapping(value = "/v1/search/content")
-    public ResponseEntity<?> searchContent(@RequestBody SearchCriteria searchCriteria) {
-        SearchResult searchResult = ciosContentService.searchCotent(searchCriteria);
+    public ResponseEntity<SearchResult> searchContent(@RequestBody SearchCriteria searchCriteria,
+                                           @RequestHeader(value = Constants.X_AUTH_TOKEN, required = false) String authToken,
+                                           @RequestHeader(value = Constants.X_CHANNEL_ID, required = false) String channel) {
+        SearchResult searchResult = ciosContentService.searchCotent(searchCriteria, authToken, channel);
         return new ResponseEntity<>(searchResult, HttpStatus.OK);
     }
 
