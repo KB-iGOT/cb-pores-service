@@ -54,10 +54,10 @@ class CiosControllerTest {
         SearchCriteria criteria = new SearchCriteria();
         SearchResult mockResult = new SearchResult();
 
-        when(ciosContentService.searchCotent(any())).thenReturn(mockResult);
+        when(ciosContentService.searchCotent(criteria, "token", "channel-1")).thenReturn(mockResult);
 
         // Act
-        ResponseEntity<?> result = ciosController.searchContent(criteria);
+        ResponseEntity<SearchResult> result = ciosController.searchContent(criteria, "token", "channel-1");
 
         // Assert
         assertEquals(HttpStatus.OK, result.getStatusCode());

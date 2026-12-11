@@ -1,5 +1,7 @@
 package com.igot.cb.cios.service.impl;
 
+import com.igot.cb.cios.service.CiosTelemetryService;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -74,6 +76,9 @@ class CiosContentServiceImplTest {
 
     @Mock
     private CbServerProperties cbServerProperties;
+
+    @Mock
+    private CiosTelemetryService ciosTelemetryService;
 
     @InjectMocks
     private CiosContentServiceImpl ciosContentService;
@@ -605,6 +610,19 @@ class CiosContentServiceImplTest {
         verify(redisTemplate).opsForValue();
         verify(valueOperations).get(anyString());
         verifyNoMoreInteractions(redisTemplate, valueOperations);
+    }
+
+    @Test
+    void test_searchCotent_pushesSearchTelemetryForApiCall() {
+        SearchCriteria searchCriteria = new SearchCriteria();
+        SearchResult expectedResult = new SearchResult();
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get(anyString())).thenReturn(expectedResult);
+
+        SearchResult actualResult = ciosContentService.searchCotent(searchCriteria, "token", "channel-1");
+
+        assertEquals(expectedResult, actualResult);
+        verify(ciosTelemetryService).pushSearchEvent(searchCriteria, expectedResult, "token", "channel-1");
     }
 
     @Test
@@ -1329,7 +1347,8 @@ class CiosContentServiceImplTest {
                 mock(CacheService.class),
                 mockRestTemplate,
                 contentPartnerService,
-                contentPartnerServiceV2
+                contentPartnerServiceV2,
+                mock(CiosTelemetryService.class)
         );
 
         ResponseEntity<JsonNode> mockResponse = mock(ResponseEntity.class);

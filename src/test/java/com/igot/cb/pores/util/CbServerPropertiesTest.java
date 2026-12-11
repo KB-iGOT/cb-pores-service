@@ -692,4 +692,21 @@ class CbServerPropertiesTest {
             cbServerProperties.getOdcsFields();
         });
     }
+
+    @Test
+    void testTelemetryProperties() {
+        cbServerProperties.setTelemetryRawTopic("dev.telemetry.raw");
+        cbServerProperties.setTelemetryEnv("cios");
+        cbServerProperties.setTelemetryDefaultChannel("default-channel");
+        cbServerProperties.setTelemetryPdataId("dev.pores.service");
+        cbServerProperties.setTelemetryPdataPid("cb-pores-service");
+        cbServerProperties.setTelemetryPdataVer("1.0");
+
+        assertEquals("dev.telemetry.raw", cbServerProperties.getTelemetryRawTopic());
+        assertEquals("cios", cbServerProperties.getTelemetryEnv());
+        assertEquals("default-channel", cbServerProperties.getTelemetryDefaultChannel());
+        assertEquals("dev.pores.service", cbServerProperties.getTelemetryPdataId());
+        assertEquals("cb-pores-service", cbServerProperties.getTelemetryPdataPid());
+        assertEquals("1.0", cbServerProperties.getTelemetryPdataVer());
+    }
 }

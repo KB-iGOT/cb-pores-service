@@ -15,6 +15,7 @@ import com.igot.cb.cios.dto.ObjectDto;
 import com.igot.cb.cios.entity.CiosContentEntity;
 import com.igot.cb.cios.repository.CiosRepository;
 import com.igot.cb.cios.service.CiosContentService;
+import com.igot.cb.cios.service.CiosTelemetryService;
 import com.igot.cb.contentpartner.service.ContentPartnerService;
 import com.igot.cb.contentpartner.service.ContentPartnerServiceV2;
 import com.igot.cb.playlist.util.ProjectUtil;
@@ -78,6 +79,8 @@ public class CiosContentServiceImpl implements CiosContentService {
     private final ContentPartnerService contentPartnerService;
 
     private final ContentPartnerServiceV2 contentPartnerServiceV2;
+
+    private final CiosTelemetryService ciosTelemetryService;
 
     public String generateId() {
         long env = environmentId / 10000000;
@@ -442,6 +445,13 @@ public class CiosContentServiceImpl implements CiosContentService {
                 .toList());
         ArrayNode searchTagsArray = objectMapper.valueToTree(lowercaseTags);
         return searchTagsArray;
+    }
+
+    @Override
+    public SearchResult searchCotent(SearchCriteria searchCriteria, String authToken, String channel) {
+        SearchResult searchResult = searchCotent(searchCriteria);
+        ciosTelemetryService.pushSearchEvent(searchCriteria, searchResult, authToken, channel);
+        return searchResult;
     }
 
     @Override

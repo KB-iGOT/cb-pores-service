@@ -249,6 +249,24 @@ public class CbServerProperties {
     @Value("${provider.licence.alert.sync.path}")
     private String providerLicenceAlertSyncPath;
 
+    @Value("${kafka.topic.telemetry.raw:}")
+    private String telemetryRawTopic;
+
+    @Value("${telemetry.env:cios}")
+    private String telemetryEnv;
+
+    @Value("${telemetry.default.channel:}")
+    private String telemetryDefaultChannel;
+
+    @Value("${telemetry.pdata.id:dev.pores.service}")
+    private String telemetryPdataId;
+
+    @Value("${telemetry.pdata.pid:cb-pores-service}")
+    private String telemetryPdataPid;
+
+    @Value("${telemetry.pdata.ver:1.0}")
+    private String telemetryPdataVer;
+
     public List<String> getOrgHierarchyCreateRequiredRoles() {
       return Arrays.asList(orgHierarchyCreateRoles.split(","));
     }
