@@ -230,8 +230,7 @@ class PlaylistIdsCacheTest {
   void putNotFound_usesTheShortNegativeTtl() {
     cache.putNotFound(ORG, TYPE);
 
-    verify(valueOps).set(eq(KEY), eq("{\"v\":1,\"notFound\":true}"), eq(60L),
-        eq(TimeUnit.SECONDS));
+    verify(valueOps).set(KEY, "{\"v\":1,\"notFound\":true}", 60L, TimeUnit.SECONDS);
   }
 
   @ParameterizedTest

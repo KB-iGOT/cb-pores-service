@@ -4,13 +4,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Component;
@@ -22,6 +21,8 @@ import org.springframework.stereotype.Component;
 @Component
 @Slf4j
 public class PlaylistIdsCache {
+
+  private static final SecureRandom RANDOM = new SecureRandom();
 
   static final String KEY_PREFIX = "playlist:v3:ids:";
   static final int SCHEMA_VERSION = 1;
@@ -40,11 +41,9 @@ public class PlaylistIdsCache {
     }
   }
 
-  @Autowired
-  private RedisTemplate<String, String> redisTemplate;
+  private final RedisTemplate<String, String> redisTemplate;
 
-  @Autowired
-  private ObjectMapper objectMapper;
+  private final ObjectMapper objectMapper;
 
   @Value("${playlist.redis.ttl:86400}")
   private long ttlSeconds;
@@ -54,6 +53,11 @@ public class PlaylistIdsCache {
 
   @Value("${playlist.v3.redis.evict.delay.ms:2000}")
   private long evictDelayMs;
+
+  public PlaylistIdsCache(RedisTemplate<String, String> redisTemplate, ObjectMapper objectMapper) {
+    this.redisTemplate = redisTemplate;
+    this.objectMapper = objectMapper;
+  }
 
   public static String key(String orgId, String requestType) {
     return KEY_PREFIX + orgId + ":" + requestType;
@@ -185,7 +189,7 @@ public class PlaylistIdsCache {
 
   /** Spreads expiry by up to 10% either way so keys written together do not expire together. */
   private static long withJitter(long seconds) {
-    double factor = 0.9 + ThreadLocalRandom.current().nextDouble() * 0.2;
+    double factor = 0.9 + RANDOM.nextDouble() * 0.2;
     return Math.max(1L, Math.round(seconds * factor));
   }
 }

@@ -77,7 +77,6 @@ public class PlayListServiceImpl implements PlayListSerive {
   @Autowired
   private RedisCacheMngr redisCacheMngr;
 
-  @Autowired
   private PlaylistIdsCache playlistIdsCache;
 
   @Value("${redis.insights.index}")
@@ -116,6 +115,10 @@ public class PlayListServiceImpl implements PlayListSerive {
   private static final Pattern TRAILING_UUID = Pattern.compile(
       "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
 
+  @Autowired
+  public void setPlaylistIdsCache(PlaylistIdsCache playlistIdsCache) {
+    this.playlistIdsCache = playlistIdsCache;
+  }
 
   @Override
   public ApiResponse createPlayList(JsonNode playListDetails) {
