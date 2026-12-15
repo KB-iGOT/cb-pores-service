@@ -9,6 +9,7 @@ import com.igot.cb.playlist.dto.SearchDto;
 import com.igot.cb.playlist.entity.PlayListEntity;
 import com.igot.cb.playlist.repository.PlayListRepository;
 import com.igot.cb.playlist.service.ContentService;
+import com.igot.cb.playlist.util.PlaylistIdsCache;
 import com.igot.cb.playlist.util.RedisCacheMngr;
 import com.igot.cb.pores.Service.OutboundRequestHandlerServiceImpl;
 import com.igot.cb.pores.cache.CacheService;
@@ -44,6 +45,9 @@ class PlayListServiceImpl2Test {
 
     @Mock
     private RedisCacheMngr redisCacheMngr;
+
+    @Mock
+    private PlaylistIdsCache playlistIdsCache;
 
     @Mock
     private ContentService contentService;
@@ -89,6 +93,7 @@ class PlayListServiceImpl2Test {
         injectField("objectMapper", objectMapper);
         injectField("playListRepository", playListRepository);
         injectField("redisCacheMngr", redisCacheMngr);
+        injectField("playlistIdsCache", playlistIdsCache);
         injectField("cbServerProperties", cbServerProperties);
         injectField("outboundRequestHandlerService", outboundRequestHandlerService);
         injectField("redisInsightIndex", 1);

@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.igot.cb.playlist.dto.SearchDto;
 import com.igot.cb.playlist.entity.PlayListEntity;
 import com.igot.cb.playlist.repository.PlayListRepository;
+import com.igot.cb.playlist.util.PlaylistIdsCache;
 import com.igot.cb.playlist.util.RedisCacheMngr;
 import com.igot.cb.pores.elasticsearch.dto.SearchCriteria;
 import com.igot.cb.pores.elasticsearch.dto.SearchResult;
@@ -69,6 +70,9 @@ class PlayListServiceImplTest {
 
     @Mock
     private RedisCacheMngr redisCacheMngr;
+
+    @Mock
+    private PlaylistIdsCache playlistIdsCache;
 
     @Mock
     private RedisTemplate<String, SearchResult> redisTemplate;
