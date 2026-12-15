@@ -15,6 +15,7 @@ import com.igot.cb.playlist.entity.PlayListEntity;
 import com.igot.cb.playlist.repository.PlayListRepository;
 import com.igot.cb.playlist.service.ContentService;
 import com.igot.cb.playlist.service.PlayListSerive;
+import com.igot.cb.playlist.util.PlaylistIdsCache;
 import com.igot.cb.playlist.util.ProjectUtil;
 import com.igot.cb.playlist.util.RedisCacheMngr;
 import com.igot.cb.pores.Service.OutboundRequestHandlerServiceImpl;
@@ -34,8 +35,10 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -74,6 +77,8 @@ public class PlayListServiceImpl implements PlayListSerive {
   @Autowired
   private RedisCacheMngr redisCacheMngr;
 
+  private PlaylistIdsCache playlistIdsCache;
+
   @Value("${redis.insights.index}")
   private int redisInsightIndex;
 
@@ -105,6 +110,15 @@ public class PlayListServiceImpl implements PlayListSerive {
 
   private String requiredJsonFilePath = "/EsFieldsmapping/playListEsMap.json";
 
+  private static final int V3_MAX_PARAM_LENGTH = 256;
+
+  private static final Pattern TRAILING_UUID = Pattern.compile(
+      "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
+
+  @Autowired
+  public void setPlaylistIdsCache(PlaylistIdsCache playlistIdsCache) {
+    this.playlistIdsCache = playlistIdsCache;
+  }
 
   @Override
   public ApiResponse createPlayList(JsonNode playListDetails) {
@@ -142,6 +156,8 @@ public class PlayListServiceImpl implements PlayListSerive {
           jsonNodeEntity.getOrgId() + jsonNodeEntity.getRequestType());
       jsonNodeEntity.setIsActive(true);
       playListRepository.save(jsonNodeEntity);
+      playlistIdsCache.evict(jsonNodeEntity.getOrgId(), jsonNodeEntity.getRequestType(),
+          jsonNodeEntity.getId());
       JsonNode childrenNode = playListDetails.get(Constants.CHILDREN);
       Map<String, Object> enrichContentMaps = new HashMap<>();
       enrichContentMaps = fetchContentDetails(childrenNode);
@@ -369,6 +385,8 @@ public class PlayListServiceImpl implements PlayListSerive {
             playListEntity.getOrgId() + playListEntity.getRequestType());
         playListEntity.setData(fetchedData);
         PlayListEntity saveJsonEntity = playListRepository.save(playListEntity);
+        playlistIdsCache.evict(playListEntity.getOrgId(), playListEntity.getRequestType(),
+            playListEntity.getId());
         Map<String, Object> enrichContentMaps = new HashMap<>();
         enrichContentMaps = fetchContentDetails(playListDetails.get(Constants.CHILDREN));
         ObjectNode enrichedContentJson = objectMapper.createObjectNode();
@@ -424,6 +442,8 @@ public class PlayListServiceImpl implements PlayListSerive {
         Timestamp currentTime = new Timestamp(System.currentTimeMillis());
         playListEntity.setUpdatedOn(currentTime);
         playListRepository.save(playListEntity);
+        playlistIdsCache.evict(playListEntity.getOrgId(), playListEntity.getRequestType(),
+            playListEntity.getId());
         if (!playListEntity.getData().isNull() && playListEntity.getData()
             .has(Constants.PLAYLIST_KEY_REDIS) && !playListEntity.getData()
             .get(Constants.PLAYLIST_KEY_REDIS).isNull()) {
@@ -582,6 +602,124 @@ public class PlayListServiceImpl implements PlayListSerive {
     return id.trim();
   }
 
+  /** Returns only the content identifiers of the playlist; a Redis failure falls back to Postgres. */
+  @Override
+  public ApiResponse readPlaylistV3(String id, String orgId) {
+    log.info("PlayListService::readPlaylistV3:inside method");
+    ApiResponse response = ProjectUtil.createDefaultResponse(Constants.API_PLAYLIST_READ_V3);
+    if (!isValidV3Key(id, orgId)) {
+      ProjectUtil.errorResponse(response, Constants.PLAYLIST_V3_INVALID_ID, HttpStatus.BAD_REQUEST);
+      return response;
+    }
+    String requestType = id.substring(orgId.length());
+
+    PlaylistIdsCache.Entry cached = playlistIdsCache.get(orgId, requestType);
+    if (cached != null) {
+      if (cached.notFound()) {
+        ProjectUtil.errorResponse(response, Constants.PLAYLIST_V3_NOT_FOUND, HttpStatus.NOT_FOUND);
+        return response;
+      }
+      return v3Success(response, orgId, cached.playlistId(), cached.requestType(),
+          cached.identifiers());
+    }
+
+    PlayListEntity entity;
+    try {
+      entity = findActivePlaylistV3(orgId, requestType);
+    } catch (Exception e) {
+      log.error("Failed to read playlist v3 for org {}", orgId, e);
+      ProjectUtil.errorResponse(response, Constants.PLAYLIST_V3_READ_FAILED,
+          HttpStatus.INTERNAL_SERVER_ERROR);
+      return response;
+    }
+    if (entity == null) {
+      playlistIdsCache.putNotFound(orgId, requestType);
+      ProjectUtil.errorResponse(response, Constants.PLAYLIST_V3_NOT_FOUND, HttpStatus.NOT_FOUND);
+      return response;
+    }
+    List<String> identifiers = extractIdentifiers(entity);
+    playlistIdsCache.put(orgId, requestType, entity.getId(), entity.getRequestType(), identifiers);
+    return v3Success(response, orgId, entity.getId(), entity.getRequestType(), identifiers);
+  }
+
+  private boolean isValidV3Key(String id, String orgId) {
+    if (id == null || orgId == null || id.isBlank() || orgId.isBlank()) {
+      return false;
+    }
+    if (id.length() > V3_MAX_PARAM_LENGTH || orgId.length() > V3_MAX_PARAM_LENGTH) {
+      return false;
+    }
+    if (id.chars().anyMatch(Character::isISOControl)
+        || orgId.chars().anyMatch(Character::isISOControl)) {
+      return false;
+    }
+    // ':' separates orgId from requestType in the cache key, so it cannot be part of an orgId
+    return orgId.indexOf(':') < 0 && id.startsWith(orgId) && id.length() > orgId.length();
+  }
+
+  /**
+   * Exact match on (orgId, requestType); the latest updated wins if there are several. If none, and
+   * the key ends in a playlist UUID (a v2 key), that playlist is accepted only when it belongs to
+   * the org and its type + id rebuild the key.
+   */
+  private PlayListEntity findActivePlaylistV3(String orgId, String requestType) {
+    List<PlayListEntity> rows =
+        playListRepository.findByOrgIdAndRequestTypeAndIsActive(orgId, requestType, true);
+    if (rows != null && !rows.isEmpty()) {
+      if (rows.size() > 1) {
+        log.warn("PlayListService::readPlaylistV3: {} active playlists for org {} and type {}; "
+            + "using the most recently updated", rows.size(), orgId, requestType);
+      }
+      return rows.stream()
+          .max(Comparator
+              .comparing(PlayListEntity::getUpdatedOn, Comparator.nullsFirst(Comparator.naturalOrder()))
+              .thenComparing(PlayListEntity::getId, Comparator.nullsFirst(Comparator.naturalOrder())))
+          .orElse(null);
+    }
+    Matcher matcher = TRAILING_UUID.matcher(requestType);
+    if (!matcher.find()) {
+      return null;
+    }
+    PlayListEntity byId = playListRepository.findByIdAndIsActive(matcher.group(), true);
+    if (byId != null && orgId.equals(byId.getOrgId()) && byId.getRequestType() != null
+        && requestType.equals(byId.getRequestType() + byId.getId())) {
+      return byId;
+    }
+    return null;
+  }
+
+  /** Text identifiers of the playlist's children: trimmed, non-blank, de-duplicated, in order. */
+  private List<String> extractIdentifiers(PlayListEntity entity) {
+    JsonNode children = entity.getData() == null ? null : entity.getData().get(Constants.CHILDREN);
+    if (children == null || !children.isArray()) {
+      return new ArrayList<>();
+    }
+    LinkedHashSet<String> identifiers = new LinkedHashSet<>();
+    for (JsonNode child : children) {
+      if (!child.isTextual()) {
+        log.warn("PlayListService::readPlaylistV3: skipping non-text child in playlist {}",
+            entity.getId());
+        continue;
+      }
+      String identifier = child.asText().trim();
+      if (!identifier.isEmpty()) {
+        identifiers.add(identifier);
+      }
+    }
+    return new ArrayList<>(identifiers);
+  }
+
+  private ApiResponse v3Success(ApiResponse response, String orgId, String playlistId,
+      String requestType, List<String> identifiers) {
+    response.setResponseCode(HttpStatus.OK);
+    response.getResult().put(Constants.PLAYLIST_ID, playlistId);
+    response.getResult().put(Constants.ORG_ID, orgId);
+    response.getResult().put(Constants.REQUEST_TYPE, requestType);
+    response.getResult().put(Constants.IDENTIFIERS, identifiers);
+    response.getResult().put(Constants.COUNT, identifiers.size());
+    return response;
+  }
+
   @Override
   public ApiResponse updateV2PlayList(JsonNode playListDetails) {
     log.info("PlayListService::updateV2PlayList:inside method");
@@ -615,6 +753,8 @@ public class PlayListServiceImpl implements PlayListSerive {
           }
           optPlayList.get().setUpdatedOn(currentTime);
           PlayListEntity saveJsonEntity = playListRepository.save(playListEntityUpdated);
+          playlistIdsCache.evict(playListEntityUpdated.getOrgId(),
+              playListEntityUpdated.getRequestType(), playListEntityUpdated.getId());
           if (playListDetails.has(Constants.CHILDREN) && !playListDetails.get(Constants.CHILDREN)
               .isEmpty()) {
             JsonNode childrenNode = playListDetails.get(Constants.CHILDREN);
@@ -690,6 +830,8 @@ public class PlayListServiceImpl implements PlayListSerive {
           jsonNodeEntity.getOrgId() + jsonNodeEntity.getRequestType() + id);
       jsonNodeEntity.setIsActive(true);
       playListRepository.save(jsonNodeEntity);
+      playlistIdsCache.evict(jsonNodeEntity.getOrgId(), jsonNodeEntity.getRequestType(),
+          jsonNodeEntity.getId());
       if (playListDetails.has(Constants.CHILDREN) && !playListDetails.get(Constants.CHILDREN)
           .isEmpty()) {
         JsonNode childrenNode = playListDetails.get(Constants.CHILDREN);

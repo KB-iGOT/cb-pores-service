@@ -99,6 +99,12 @@ public class Constants {
     public static final String API_VERSION_1 = "1.0";
     public static final String API_PLAYLIST_CREATE = "api.playlist.create";
     public static final String API_PLAYLIST_READ = "api.playlist.read";
+    public static final String API_PLAYLIST_READ_V3 = "api.playlist.v3.read";
+    public static final String PLAYLIST_V3_INVALID_ID = "id must be non-blank, start with orgId and be longer than orgId";
+    public static final String PLAYLIST_V3_NOT_FOUND = "Playlist not found";
+    public static final String PLAYLIST_V3_READ_FAILED = "Failed to read playlist";
+    public static final String IDENTIFIERS = "identifiers";
+    public static final String PLAYLIST_ID = "playlistId";
     public static final Object CREATED = "Created";
     public static final String IDENTIFIER = "identifier";
     public static final String DESCRIPTION = "description";

@@ -912,3 +912,6 @@ target/surefire-reports/TEST-com.igot.cb.transactional.cassandrautils.CassandraU
 target/surefire-reports/TEST-com.igot.cb.transactional.cassandrautils.SunbirdConfigTest.xml
 target/surefire-reports/TEST-com.igot.cb.transactional.KarmaQuestControllerTest.xml
 target/surefire-reports/TEST-com.igot.cb.transactional.service.RequestHandlerServiceImplTest.xml
+
+# IDE
+.idea/

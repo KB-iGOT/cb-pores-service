@@ -60,6 +60,12 @@ public class PlayListController {
     return new ResponseEntity<>(response, response.getResponseCode());
   }
 
+  @GetMapping("/v3/read/{id}/{orgId}")
+  public Object playListReadV3(@PathVariable String id, @PathVariable String orgId) {
+    ApiResponse response = playListSerive.readPlaylistV3(id, orgId);
+    return new ResponseEntity<>(response, response.getResponseCode());
+  }
+
   @PutMapping("/v2/update")
   public Object updateV2(@RequestBody JsonNode playListDetails)
       throws JsonProcessingException {
