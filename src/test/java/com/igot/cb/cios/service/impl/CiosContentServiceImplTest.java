@@ -13,6 +13,7 @@ import com.igot.cb.cios.repository.CiosRepository;
 import com.igot.cb.cios.util.CiosRequestPayloadValidation;
 import com.igot.cb.contentpartner.repository.ContentPartnerRepository;
 import com.igot.cb.contentpartner.service.ContentPartnerService;
+import com.igot.cb.contentpartner.service.ContentPartnerServiceV2;
 import com.igot.cb.pores.cache.CacheService;
 import com.igot.cb.pores.elasticsearch.dto.SearchCriteria;
 import com.igot.cb.pores.elasticsearch.dto.SearchResult;
@@ -24,9 +25,11 @@ import com.igot.cb.pores.util.Constants;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.sql.Timestamp;
 import java.util.*;
+import java.util.stream.Stream;
 
 import com.igot.cb.pores.util.PayloadValidation;
 import com.networknt.schema.JsonSchema;
@@ -35,6 +38,9 @@ import com.networknt.schema.SpecVersion;
 import com.networknt.schema.ValidationMessage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.*;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -94,6 +100,9 @@ class CiosContentServiceImplTest {
 
     @Mock
     private ContentPartnerService contentPartnerService;
+
+    @Mock
+    private ContentPartnerServiceV2 contentPartnerServiceV2;
 
     @Mock
     private RestTemplate restTemplate;
@@ -186,8 +195,6 @@ class CiosContentServiceImplTest {
      */
     @Test
     void test_fetchDataByContentId_3() {
-        MockitoAnnotations.openMocks(this);
-
         String contentId = "validContentId";
 
         when(cacheService.getCache(contentId)).thenReturn(null);
@@ -210,10 +217,8 @@ class CiosContentServiceImplTest {
      */
     @Test
     void test_fetchDataByContentId_emptyContentId() {
-        CiosContentServiceImpl service = new CiosContentServiceImpl();
-
         CustomException exception = assertThrows(CustomException.class, () -> {
-            service.fetchDataByContentId("");
+            ciosContentService.fetchDataByContentId("");
         });
 
         assertEquals(Constants.ERROR, exception.getCode());
@@ -278,8 +283,6 @@ class CiosContentServiceImplTest {
      */
     @Test
     void test_fetchDataByExternalIdAndPartnerId_returnsCachedResponse(){
-        MockitoAnnotations.openMocks(this);
-
         String externalId = "test_external_id";
         String partnerId = "test_partner_id";
         String cacheKey = externalId + "_" + partnerId;
@@ -298,8 +301,7 @@ class CiosContentServiceImplTest {
      */
     @Test
     void test_generateId_1() {
-        CiosContentServiceImpl service = new CiosContentServiceImpl();
-        String generatedId = service.generateId();
+        String generatedId = ciosContentService.generateId();
 
         assertNotNull(generatedId);
         assertTrue(generatedId.startsWith(Constants.ID_PREFIX));
@@ -316,9 +318,8 @@ class CiosContentServiceImplTest {
      */
     @Test
     void test_generateId_ensureUniqueness() {
-        CiosContentServiceImpl service = new CiosContentServiceImpl();
-        String id1 = service.generateId();
-        String id2 = service.generateId();
+        String id1 = ciosContentService.generateId();
+        String id2 = ciosContentService.generateId();
         assertNotEquals("Generated IDs should be unique", id1, id2);
     }
 
@@ -329,8 +330,6 @@ class CiosContentServiceImplTest {
      */
     @Test
     void test_onboardContent_2() {
-        MockitoAnnotations.openMocks(this);
-
         List<ObjectDto> dataList = new ArrayList<>();
         ObjectDto objectDto = new ObjectDto();
         objectDto.setStatus("draft");
@@ -636,7 +635,7 @@ class CiosContentServiceImplTest {
         SearchCriteria searchCriteria = new SearchCriteria();
         searchCriteria.setFilterCriteriaMap(null);
 
-        ValueOperations<String, SearchResult> valueOperations = mock(ValueOperations.class);
+        valueOperations = mock(ValueOperations.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.get(anyString())).thenReturn(null);
 
@@ -676,7 +675,7 @@ class CiosContentServiceImplTest {
 
         SearchResult expectedResult = new SearchResult();
 
-        ValueOperations<String, SearchResult> valueOperations = mock(ValueOperations.class);
+        valueOperations = mock(ValueOperations.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.get(anyString())).thenReturn(null);
 
@@ -763,7 +762,6 @@ class CiosContentServiceImplTest {
      */
     @Test
     void test_validatePayload_validationMessageNotEmpty() {
-        ObjectMapper objectMapper = new ObjectMapper();
         JsonNode invalidPayload = objectMapper.createObjectNode();
 
         CustomException exception = assertThrows(CustomException.class, () -> {
@@ -812,7 +810,7 @@ class CiosContentServiceImplTest {
 
         CiosContentEntity entity = new CiosContentEntity();
         entity.setCiosData(node);
-        when(ciosRepository.findByContentId(eq(contentId)))
+        when(ciosRepository.findByContentId(contentId))
                 .thenReturn(Optional.of(entity));
         when(objectMapper.convertValue(eq(node), ArgumentMatchers.<TypeReference<Object>>any()))
                 .thenReturn(Map.of("key", "value"));
@@ -827,8 +825,176 @@ class CiosContentServiceImplTest {
 
         verify(cacheService).getCache(contentId);
         verify(ciosRepository).findByContentId(contentId);
-        verify(cacheService).putCache(eq(contentId), eq(node));
+        verify(cacheService).putCache(contentId, node);
         verify(objectMapper).convertValue(eq(node), ArgumentMatchers.<TypeReference<Object>>any());
+    }
+
+    /**
+     * contentId is blank -> should fail fast with the "contentId is mandatory" error
+     * and never touch cache/repository at all.
+     */
+    @Test
+    void test_fetchDataByInputFields_blankContentId() {
+        CustomException exception = assertThrows(CustomException.class, () ->
+                ciosContentService.fetchDataByInputFields("  ", "name")
+        );
+
+        assertEquals(Constants.ERROR, exception.getCode());
+        assertEquals("contentId is mandatory", exception.getMessage());
+        assertEquals(HttpStatus.BAD_REQUEST, exception.getHttpStatusCode());
+
+        verifyNoInteractions(cacheService);
+        verifyNoInteractions(ciosRepository);
+    }
+
+    /**
+     * inputFields is blank -> should fail fast with the "inputFields is mandatory" error
+     * before ever attempting to fetch the content.
+     */
+    @Test
+    void test_fetchDataByInputFields_blankInputFields() {
+        CustomException exception = assertThrows(CustomException.class, () ->
+                ciosContentService.fetchDataByInputFields("test-content-id", "   ")
+        );
+
+        assertEquals(Constants.ERROR, exception.getCode());
+        assertEquals("inputFields is mandatory", exception.getMessage());
+        assertEquals(HttpStatus.BAD_REQUEST, exception.getHttpStatusCode());
+
+        verifyNoInteractions(cacheService);
+        verifyNoInteractions(ciosRepository);
+    }
+
+    /**
+     * inputFields is non-blank but parses down to zero usable field names
+     * (only commas/whitespace) -> no field names match anything, so the method
+     * returns an empty "content" object rather than throwing.
+     */
+    @Test
+    void test_fetchDataByInputFields_onlyCommasAndWhitespace() {
+        String contentId = "test-content-id";
+        when(cacheService.getCache(contentId)).thenReturn(null);
+
+        ObjectNode node = new ObjectMapper().createObjectNode();
+        node.putObject(Constants.CONTENT).put("name", "value");
+
+        CiosContentEntity entity = new CiosContentEntity();
+        entity.setCiosData(node);
+        when(ciosRepository.findByContentId(contentId)).thenReturn(Optional.of(entity));
+
+        Map<String, Object> innerContent = new LinkedHashMap<>();
+        innerContent.put("name", "value");
+        Map<String, Object> fullContent = new LinkedHashMap<>();
+        fullContent.put(Constants.CONTENT, innerContent);
+        when(objectMapper.convertValue(eq(node), ArgumentMatchers.<TypeReference<Object>>any()))
+                .thenReturn(fullContent);
+
+        Object result = ciosContentService.fetchDataByInputFields(contentId, " , ,  ,");
+
+        assertTrue(result instanceof Map);
+        Object innerResult = ((Map<?, ?>) result).get(Constants.CONTENT);
+        assertTrue(innerResult instanceof Map);
+        assertTrue(((Map<?, ?>) innerResult).isEmpty());
+
+        verify(cacheService).getCache(contentId);
+        verify(ciosRepository).findByContentId(contentId);
+    }
+
+    /**
+     * fetchDataByContentId returns a non-Map value (e.g. a plain String cached in redis) ->
+     * fetchDataByInputFields should just return that value as-is instead of failing.
+     */
+    @Test
+    void test_fetchDataByInputFields_fullContentNotAMap_returnsAsIs() throws Exception {
+        String contentId = "test-content-id";
+        String cachedJson = "\"plain string value\"";
+
+        when(cacheService.getCache(contentId)).thenReturn(cachedJson);
+        when(objectMapper.readValue(eq(cachedJson), ArgumentMatchers.<TypeReference<Object>>any()))
+                .thenReturn("plain string value");
+
+        Object result = ciosContentService.fetchDataByInputFields(contentId, "name");
+
+        assertEquals("plain string value", result);
+        verifyNoInteractions(ciosRepository);
+    }
+
+    /**
+     * fetchDataByContentId returns a Map, but it has no "content" node ->
+     * fetchDataByInputFields should return the full map as-is instead of failing.
+     */
+    @Test
+    void test_fetchDataByInputFields_noContentNode_returnsAsIs() {
+        String contentId = "test-content-id";
+        when(cacheService.getCache(contentId)).thenReturn(null);
+
+        ObjectNode node = new ObjectMapper().createObjectNode();
+        node.put("name", "value");
+
+        CiosContentEntity entity = new CiosContentEntity();
+        entity.setCiosData(node);
+        when(ciosRepository.findByContentId(contentId)).thenReturn(Optional.of(entity));
+
+        Map<String, Object> fullContent = new LinkedHashMap<>();
+        fullContent.put("name", "value");
+        when(objectMapper.convertValue(eq(node), ArgumentMatchers.<TypeReference<Object>>any()))
+                .thenReturn(fullContent);
+
+        Object result = ciosContentService.fetchDataByInputFields(contentId, "name");
+
+        assertSame(fullContent, result);
+    }
+
+    /**
+     * Happy path: only the requested fields are returned, in the order requested,
+     * duplicates are collapsed, unknown fields are silently dropped, and a field
+     * whose value is JSON null is preserved rather than causing an NPE.
+     */
+    @Test
+    void test_fetchDataByInputFields_filtersAndPreservesOrder() {
+        String contentId = "test-content-id";
+        when(cacheService.getCache(contentId)).thenReturn(null);
+
+        ObjectNode node = new ObjectMapper().createObjectNode();
+        ObjectNode contentNode = node.putObject(Constants.CONTENT);
+        contentNode.put("name", "Foundations of Ethical Reasoning");
+        contentNode.put("topic", "Environmental, Social, Governance, Law");
+        contentNode.putNull("description");
+
+        CiosContentEntity entity = new CiosContentEntity();
+        entity.setCiosData(node);
+        when(ciosRepository.findByContentId(contentId)).thenReturn(Optional.of(entity));
+
+        Map<String, Object> innerContent = new LinkedHashMap<>();
+        innerContent.put("name", "Foundations of Ethical Reasoning");
+        innerContent.put("topic", "Environmental, Social, Governance, Law");
+        innerContent.put("description", null);
+        innerContent.put("status", "Live");
+        Map<String, Object> fullContent = new LinkedHashMap<>();
+        fullContent.put(Constants.CONTENT, innerContent);
+        when(objectMapper.convertValue(eq(node), ArgumentMatchers.<TypeReference<Object>>any()))
+                .thenReturn(fullContent);
+
+        Object result = ciosContentService.fetchDataByInputFields(
+                contentId, "description, name, name, missingField"
+        );
+
+        assertTrue(result instanceof Map);
+        Object innerResult = ((Map<?, ?>) result).get(Constants.CONTENT);
+        assertTrue(innerResult instanceof Map);
+        Map<?, ?> filtered = (Map<?, ?>) innerResult;
+
+        // Only the two known, requested fields should be present ("status" and
+        // "topic" were not requested; "missingField" doesn't exist).
+        assertEquals(2, filtered.size());
+        assertTrue(filtered.containsKey("description"));
+        assertNull(filtered.get("description"));
+        assertEquals("Foundations of Ethical Reasoning", filtered.get("name"));
+
+        // Order should follow the caller's requested order: description, then name.
+        Iterator<?> keyIterator = filtered.keySet().iterator();
+        assertEquals("description", keyIterator.next());
+        assertEquals("name", keyIterator.next());
     }
 
     @Test
@@ -850,11 +1016,11 @@ class CiosContentServiceImplTest {
                 .thenReturn(Optional.empty());
 
         // Use reflection to invoke private method
-        Method method = CiosContentServiceImpl.class.getDeclaredMethod("createNewContent", JsonNode.class);
+        Method method = CiosContentServiceImpl.class.getDeclaredMethod("createNewContent", JsonNode.class, boolean.class, String.class);
         method.setAccessible(true);
 
         // Invoke method
-        Object result = method.invoke(ciosContentService, rootNode);
+        Object result = method.invoke(ciosContentService, rootNode, true, Constants.LIVE);
 
         // Assertions
         assertNotNull(result);
@@ -904,10 +1070,10 @@ class CiosContentServiceImplTest {
                 .thenReturn(Optional.of(existingEntity));
 
         // Use reflection
-        Method method = CiosContentServiceImpl.class.getDeclaredMethod("createNewContent", JsonNode.class);
+        Method method = CiosContentServiceImpl.class.getDeclaredMethod("createNewContent", JsonNode.class, boolean.class, String.class);
         method.setAccessible(true);
 
-        Object result = method.invoke(ciosContentService, rootNode);
+        Object result = method.invoke(ciosContentService, rootNode, true, Constants.LIVE);
 
         assertNotNull(result);
         assertTrue(result instanceof CiosContentEntity);
@@ -935,7 +1101,7 @@ class CiosContentServiceImplTest {
 
     @Test
     void test_addSearchTags_contentNameNotInTags() throws Exception {
-        ciosContentService.objectMapper = realObjectMapper;
+        ReflectionTestUtils.setField(ciosContentService, "objectMapper", realObjectMapper);
         // Prepare input tags
         List<String> inputTags = Arrays.asList("tag1", "tag2");
 
@@ -968,7 +1134,7 @@ class CiosContentServiceImplTest {
 
     @Test
     void test_addSearchTags_contentNameAlreadyInTags() throws Exception {
-        ciosContentService.objectMapper = realObjectMapper;
+        ReflectionTestUtils.setField(ciosContentService, "objectMapper", realObjectMapper);
         // content.name = "tag1" (already present in input tags, case insensitive)
         List<String> inputTags = Arrays.asList("tag1", "tag2");
 
@@ -997,7 +1163,7 @@ class CiosContentServiceImplTest {
     @Test
     void test_addSearchTags_contentNameNull() throws Exception {
         // No content node or no content.name present
-        ciosContentService.objectMapper = realObjectMapper;
+        ReflectionTestUtils.setField(ciosContentService, "objectMapper", realObjectMapper);
         List<String> inputTags = Arrays.asList("tag1", "tag2");
 
         ObjectNode rootNode = realObjectMapper.createObjectNode();
@@ -1092,22 +1258,29 @@ class CiosContentServiceImplTest {
         InputStream dummySchemaStream = new ByteArrayInputStream("{\"type\": \"object\"}".getBytes());
 
         // Use reflection to mock JsonSchemaFactory.getInstance().getSchema(...)
-        JsonSchemaFactory factory = Mockito.mock(JsonSchemaFactory.class);
+        JsonSchemaFactory factory = mock(JsonSchemaFactory.class);
         when(factory.getSchema(any(InputStream.class))).thenReturn(mockSchema);
 
         // Use reflection to mock the getInstance() call (for testing only)
         JsonSchemaFactory staticFactory = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V201909);
-        JsonSchemaFactory spyFactory = Mockito.spy(staticFactory);
+        JsonSchemaFactory spyFactory = spy(staticFactory);
         doReturn(mockSchema).when(spyFactory).getSchema(any(InputStream.class));
 
         // Force the getResourceAsStream to return dummy schema input
         ClassLoader classLoader = mock(ClassLoader.class);
         when(classLoader.getResourceAsStream(fileName)).thenReturn(dummySchemaStream);
+        ClassLoader originalClassLoader = Thread.currentThread().getContextClassLoader();
         Thread.currentThread().setContextClassLoader(classLoader);
 
         // Act + Assert
-        CustomException exception = assertThrows(CustomException.class, () ->
-                ciosContentService.validatePayload(fileName, mockPayload));
+        CustomException exception;
+        try {
+            exception = assertThrows(CustomException.class, () ->
+                    ciosContentService.validatePayload(fileName, mockPayload));
+        } finally {
+            // A mocked context class loader left on the thread crashes the JVM in later tests.
+            Thread.currentThread().setContextClassLoader(originalClassLoader);
+        }
 
         // Print and validate
         System.out.println("Exception Message: " + exception.getMessage());
@@ -1130,22 +1303,34 @@ class CiosContentServiceImplTest {
         assertDoesNotThrow(() -> method.invoke(service, "PARTNER001"));
     }
 
+    @SuppressWarnings("unchecked")
     private CiosContentServiceImpl prepareServiceWithMocks(JsonNode mockedNode) throws Exception {
-        CiosContentServiceImpl service = new CiosContentServiceImpl();
-
-        ObjectMapper objectMapper = new ObjectMapper();
-        ReflectionTestUtils.setField(service, "objectMapper", objectMapper);
-
         RestTemplate mockRestTemplate = mock(RestTemplate.class);
-        ReflectionTestUtils.setField(service, "restTemplate", mockRestTemplate);
-
-        CbServerProperties cbServerProperties = mock(CbServerProperties.class);
+        cbServerProperties = mock(CbServerProperties.class);
         when(cbServerProperties.getCiosContentServiceHost()).thenReturn("http://mock-host");
         when(cbServerProperties.getCiosContentServiceSearchApiUrl()).thenReturn("/mock-api");
-        ReflectionTestUtils.setField(service, "cbServerProperties", cbServerProperties);
+        contentPartnerService = mock(ContentPartnerService.class);
 
-        ContentPartnerService contentPartnerService = mock(ContentPartnerService.class);
-        ReflectionTestUtils.setField(service, "contentPartnerService", contentPartnerService);
+        // The class-level objectMapper field is a mock (createObjectNode()/createArrayNode()
+        // are unstubbed there); this method needs a real one to build actual JSON payloads.
+        ObjectMapper realMapper = new ObjectMapper();
+
+        // CiosContentServiceImpl is constructor-injected (@RequiredArgsConstructor over final
+        // fields) - there is no no-arg constructor anymore, so build it directly. The fields
+        // this test doesn't exercise (ciosRepository, esUtilService, payloadValidation,
+        // redisTemplate, cacheService) just get harmless mocks.
+        CiosContentServiceImpl service = new CiosContentServiceImpl(
+                mock(CiosRepository.class),
+                realMapper,
+                mock(EsUtilService.class),
+                mock(PayloadValidation.class),
+                mock(RedisTemplate.class),
+                cbServerProperties,
+                mock(CacheService.class),
+                mockRestTemplate,
+                contentPartnerService,
+                contentPartnerServiceV2
+        );
 
         ResponseEntity<JsonNode> mockResponse = mock(ResponseEntity.class);
         when(mockResponse.getBody()).thenReturn(mockedNode);
@@ -1205,41 +1390,22 @@ class CiosContentServiceImplTest {
 
     @Test
     void test_deleteContent_success() {
-        // Arrange
-        CiosContentServiceImpl service = new CiosContentServiceImpl();
+        // Arrange - CiosContentServiceImpl is constructor-injected now, so drive this through
+        // the shared @InjectMocks instance (ciosContentService) rather than a bespoke
+        // new CiosContentServiceImpl() + ReflectionTestUtils wiring (contentPartnerRepository in
+        // particular is no longer even a field on the service). deleteContent() ->
+        // fetchAndUpdateContentCountsInPartnerDb() builds real JsonNode payloads via
+        // objectMapper.createObjectNode()/createArrayNode(), so the class-level mock objectMapper
+        // (which returns null for those, unstubbed) needs swapping for a real one here.
+        ObjectMapper realMapper = new ObjectMapper();
+        ReflectionTestUtils.setField(ciosContentService, "objectMapper", realMapper);
 
-        CiosRepository mockRepo = mock(CiosRepository.class);
-        ReflectionTestUtils.setField(service, "ciosRepository", mockRepo);
-
-        ObjectMapper objectMapper = new ObjectMapper();
-        ReflectionTestUtils.setField(service, "objectMapper", objectMapper);
-
-        EsUtilService esUtilService = mock(EsUtilService.class);
-        ReflectionTestUtils.setField(service, "esUtilService", esUtilService);
-
-        CacheService cacheService = mock(CacheService.class);
-        ReflectionTestUtils.setField(service, "cacheService", cacheService);
-
-        ContentPartnerService contentPartnerService = mock(ContentPartnerService.class);
-        ReflectionTestUtils.setField(service, "contentPartnerService", contentPartnerService);
-
-        ContentPartnerRepository contentPartnerRepository = mock(ContentPartnerRepository.class);
-        ReflectionTestUtils.setField(service, "contentPartnerRepository", contentPartnerRepository);
-
-        CbServerProperties cbServerProperties = mock(CbServerProperties.class);
         when(cbServerProperties.getElasticCiosJsonPath()).thenReturn("mock/path");
-        when(cbServerProperties.getCiosContentServiceHost()).thenReturn("http://host");
-        when(cbServerProperties.getCiosContentServiceUpdateApiUrl()).thenReturn("/update");
-        when(cbServerProperties.getCiosContentServiceSearchApiUrl()).thenReturn("/search");
-        ReflectionTestUtils.setField(service, "cbServerProperties", cbServerProperties);
-
-        RestTemplate restTemplate = mock(RestTemplate.class);
-        ReflectionTestUtils.setField(service, "restTemplate", restTemplate);
 
         // build valid JSON structure
-        ObjectNode rootNode = objectMapper.createObjectNode();
-        ObjectNode contentNode = objectMapper.createObjectNode();
-        ObjectNode partnerNode = objectMapper.createObjectNode();
+        ObjectNode rootNode = realMapper.createObjectNode();
+        ObjectNode contentNode = realMapper.createObjectNode();
+        ObjectNode partnerNode = realMapper.createObjectNode();
         partnerNode.put("partnerCode", "PARTNER001");
         contentNode.set("contentPartner", partnerNode);
         rootNode.set("content", contentNode);
@@ -1248,29 +1414,26 @@ class CiosContentServiceImplTest {
         entity.setCiosData(rootNode);
         entity.setContentId("CID001");
 
-        when(mockRepo.findByContentIdAndIsActive("CID001", true))
+        when(ciosRepository.findByContentIdAndIsActive("CID001", true))
                 .thenReturn(Optional.of(entity));
 
-        // mock search API
-        ResponseEntity<JsonNode> mockSearchResponse = mock(ResponseEntity.class);
-        when(restTemplate.exchange(
-                anyString(), eq(HttpMethod.POST), any(HttpEntity.class), eq(JsonNode.class))
-        ).thenReturn(mockSearchResponse);
-
-        // mock body for search response
-        ObjectNode searchResponseBody = objectMapper.createObjectNode();
+        // mock body for search response (also reused for the secondary-DB update call - both
+        // go through the same mocked restTemplate.exchange(anyString(), ...) stub below)
+        ObjectNode searchResponseBody = realMapper.createObjectNode();
         searchResponseBody.put(Constants.TOTAL_COUNT, 10);
 
-        ObjectNode facetNode = objectMapper.createObjectNode();
-        ArrayNode statusArray = objectMapper.createArrayNode();
-        ObjectNode liveFacet = objectMapper.createObjectNode();
+        ObjectNode facetNode = realMapper.createObjectNode();
+        ArrayNode statusArray = realMapper.createArrayNode();
+        ObjectNode liveFacet = realMapper.createObjectNode();
         liveFacet.put(Constants.VALUE, "live");
         liveFacet.put(Constants.COUNT, 5);
         statusArray.add(liveFacet);
         facetNode.set(Constants.STATUS, statusArray);
         searchResponseBody.set(Constants.FACETS, facetNode);
 
-        when(mockSearchResponse.getBody()).thenReturn(searchResponseBody);
+        when(restTemplate.exchange(
+                anyString(), eq(HttpMethod.POST), any(HttpEntity.class), eq(JsonNode.class))
+        ).thenReturn(new ResponseEntity<>(searchResponseBody, HttpStatus.OK));
 
         // mock contentPartnerService
         Map<String, Object> responseMap = new HashMap<>();
@@ -1281,7 +1444,7 @@ class CiosContentServiceImplTest {
         when(contentPartnerService.getContentDetailsByPartnerCode("PARTNER001")).thenReturn(apiResponse);
 
         // Act
-        Object result = service.deleteContent("CID001");
+        Object result = ciosContentService.deleteContent("CID001");
 
         // Assert
         assertEquals("Content with id : CID001 is deleted", result);
@@ -1336,19 +1499,17 @@ class CiosContentServiceImplTest {
         ApiResponse apiResp = new ApiResponse();
         apiResp.setResult(contentPartnerData);
         when(contentPartnerService.getContentDetailsByPartnerCode(any())).thenReturn(apiResp);
-        when(contentPartnerService.createOrUpdate(any())).thenReturn(apiResp);
+        when(contentPartnerServiceV2.createOrUpdate(any())).thenReturn(apiResp);
 
         ApiResponse response = ciosContentService.onboardContent(data);
         assertEquals(HttpStatus.OK, response.getResponseCode());
         assertEquals(Constants.SUCCESS, response.getParams().getStatus());
+        verify(contentPartnerServiceV2).createOrUpdate(any());
+        verify(contentPartnerService, never()).createOrUpdate(any());
     }
 
     @Test
     void test_onboardContent_logsContentId() {
-        // Prepare real object mapper
-        ObjectMapper realObjectMapper = new ObjectMapper();
-
-        // Prepare the DTO and JSON
         ObjectDto dto = new ObjectDto();
         dto.setStatus("draft");
 
@@ -1467,6 +1628,298 @@ class CiosContentServiceImplTest {
 
         verify(esUtilService).searchDocuments(eq(Constants.CIOS_INDEX_NAME), any(SearchCriteria.class));
         verify(valueOperations).set(anyString(), eq(expectedResult), anyLong(), any());
+    }
+
+    // ---- parseKarmaCoinModifier ----
+
+    static Stream<Arguments> validKarmaCoinModifiers() {
+        return Stream.of(
+                Arguments.of(2.0, 100, 200.0),
+                Arguments.of(1.5, 40, 60.0),
+                Arguments.of(3.0, 10, 30.0),
+                Arguments.of(2.0, 0, 0.0)
+        );
+    }
+
+    @ParameterizedTest(name = "modifier={0}, defaultKarmaPoints={1} -> {2}")
+    @MethodSource("validKarmaCoinModifiers")
+    void test_parseKarmaCoinModifier_validModifier_multipliesKarmaPoints(
+            Double modifier, int defaultKarmaPoints, double expected) throws Exception {
+        Method method = CiosContentServiceImpl.class.getDeclaredMethod(
+                "parseKarmaCoinModifier", Double.class, int.class);
+        method.setAccessible(true);
+
+        Double result = (Double) method.invoke(ciosContentService, modifier, defaultKarmaPoints);
+
+        assertEquals(expected, result);
+    }
+
+    @Test
+    void test_parseKarmaCoinModifier_zeroModifier_fallsBackToKarmaPointsAsIs() throws Exception {
+        Method method = CiosContentServiceImpl.class.getDeclaredMethod(
+                "parseKarmaCoinModifier", Double.class, int.class);
+        method.setAccessible(true);
+
+        Double result = (Double) method.invoke(ciosContentService, 0.0, 75);
+
+        assertEquals(0.0, result);
+    }
+
+    @Test
+    void test_parseKarmaCoinModifier_nullModifier_throwsNullPointerException() throws Exception {
+        Method method = CiosContentServiceImpl.class.getDeclaredMethod(
+                "parseKarmaCoinModifier", Double.class, int.class);
+        method.setAccessible(true);
+
+        InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
+                () -> method.invoke(ciosContentService, (Object) null, 50));
+
+        assertInstanceOf(NullPointerException.class, thrown.getCause());
+    }
+
+    // ---- isPayloadValid ----
+
+    private Method isPayloadValidMethod() throws NoSuchMethodException {
+        Method method = CiosContentServiceImpl.class.getDeclaredMethod("isPayloadValid", JsonNode.class, ObjectNode.class);
+        method.setAccessible(true);
+        return method;
+    }
+
+    @Test
+    void test_isPayloadValid_validPayload_returnsTrue() throws Exception {
+        doNothing().when(payloadValidation).validatePayload(anyString(), any());
+
+        boolean result = (boolean) isPayloadValidMethod()
+                .invoke(ciosContentService, realObjectMapper.createObjectNode(), realObjectMapper.createObjectNode());
+
+        assertTrue(result);
+    }
+
+    @Test
+    void test_isPayloadValid_invalidPayload_returnsFalse() throws Exception {
+        doThrow(new CustomException(Constants.ERROR, "schema mismatch", HttpStatus.BAD_REQUEST))
+                .when(payloadValidation).validatePayload(anyString(), any());
+
+        ObjectNode contentNode = realObjectMapper.createObjectNode();
+        contentNode.put(Constants.CONTENT_ID, "content-1");
+
+        boolean result = (boolean) isPayloadValidMethod()
+                .invoke(ciosContentService, realObjectMapper.createObjectNode(), contentNode);
+
+        assertFalse(result);
+    }
+
+    // ---- processLiveStatusContent ----
+
+    private Method processLiveStatusContentMethod() throws NoSuchMethodException {
+        Method method = CiosContentServiceImpl.class.getDeclaredMethod(
+                "processLiveStatusContent", JsonNode.class, ObjectNode.class, String.class, Timestamp.class);
+        method.setAccessible(true);
+        return method;
+    }
+
+    @Test
+    void test_processLiveStatusContent_invalidPayload_returnsFalseWithoutPersisting() throws Exception {
+        ObjectNode contentNode = realObjectMapper.createObjectNode();
+        ObjectNode rootNode = realObjectMapper.createObjectNode();
+        rootNode.set(Constants.CONTENT, contentNode);
+
+        doThrow(new RuntimeException("bad payload")).when(payloadValidation).validatePayload(anyString(), any());
+
+        boolean result = (boolean) processLiveStatusContentMethod()
+                .invoke(ciosContentService, rootNode, contentNode, "PARTNER_1", new Timestamp(System.currentTimeMillis()));
+
+        assertFalse(result);
+        verifyNoInteractions(contentPartnerService);
+        verify(ciosRepository, never()).save(any());
+    }
+
+    @Test
+    void test_processLiveStatusContent_licenceRulesFail_returnsFalseWithoutPersisting() throws Exception {
+        ObjectNode contentNode = realObjectMapper.createObjectNode();
+        ObjectNode rootNode = realObjectMapper.createObjectNode();
+        rootNode.set(Constants.CONTENT, contentNode);
+
+        doNothing().when(payloadValidation).validatePayload(anyString(), any());
+        when(contentPartnerService.getContentDetailsByPartnerCode("PARTNER_1")).thenReturn(null);
+
+        boolean result = (boolean) processLiveStatusContentMethod()
+                .invoke(ciosContentService, rootNode, contentNode, "PARTNER_1", new Timestamp(System.currentTimeMillis()));
+
+        assertFalse(result);
+        verify(ciosRepository, never()).save(any());
+    }
+
+    @Test
+    void test_processLiveStatusContent_success_persistsAndIndexesContent() throws Exception {
+        // createNewContent() reads externalId/contentPartner.id/contentId straight off this
+        // node (ciosRepository.save()'s return value is discarded by production code, so
+        // stubbing it doesn't affect what's used downstream).
+        ObjectNode contentNode = realObjectMapper.createObjectNode();
+        contentNode.put(Constants.CONTENT_ID, "CONTENT_1");
+        contentNode.put("externalId", "EXT_1");
+        ObjectNode partnerNode = realObjectMapper.createObjectNode();
+        partnerNode.put("id", "PARTNER_ID_1");
+        contentNode.set(Constants.CONTENT_PARTNER, partnerNode);
+
+        ObjectNode rootNode = realObjectMapper.createObjectNode();
+        rootNode.set(Constants.CONTENT, contentNode);
+
+        doNothing().when(payloadValidation).validatePayload(anyString(), any());
+
+        Map<String, Object> partnerResult = new HashMap<>();
+        partnerResult.put(Constants.DATA, new HashMap<>());
+        ApiResponse partnerResponse = new ApiResponse();
+        partnerResponse.setResult(partnerResult);
+        when(contentPartnerService.getContentDetailsByPartnerCode("PARTNER_1")).thenReturn(partnerResponse);
+        when(restTemplate.exchange(anyString(), eq(HttpMethod.POST), any(), eq(JsonNode.class)))
+                .thenReturn(ResponseEntity.ok(realObjectMapper.createObjectNode()));
+        when(ciosRepository.findByExternalIdAndPartnerId(any(), any())).thenReturn(Optional.empty());
+
+        boolean result = (boolean) processLiveStatusContentMethod()
+                .invoke(ciosContentService, rootNode, contentNode, "PARTNER_1", new Timestamp(System.currentTimeMillis()));
+
+        assertTrue(result);
+        assertTrue(contentNode.path(Constants.IS_ACTIVE).asBoolean());
+        verify(ciosRepository).save(any());
+        verify(cacheService, times(2)).putCache(any(), any());
+        verify(esUtilService).addDocument(eq(Constants.CIOS_INDEX_NAME), eq(Constants.INDEX_TYPE), eq("CONTENT_1"), any(), any());
+    }
+
+    // ---- applyPublishTimeLicenceRules: paid course under a Course licence (karma coins) ----
+
+    private Method applyPublishTimeLicenceRulesMethod() throws NoSuchMethodException {
+        Method method = CiosContentServiceImpl.class.getDeclaredMethod(
+                "applyPublishTimeLicenceRules", ObjectNode.class, String.class);
+        method.setAccessible(true);
+        return method;
+    }
+
+    @Test
+    void test_applyPublishTimeLicenceRules_paidCourseUnderCourseLicence_computesKarmaCoins() throws Exception {
+        Method method = applyPublishTimeLicenceRulesMethod();
+
+        ObjectNode contentNode = realObjectMapper.createObjectNode();
+        contentNode.put(Constants.COURSE_TYPE, Constants.COURSE_TYPE_PAID);
+        contentNode.put(Constants.REQUIRED_KARMA_POINTS, 40);
+        contentNode.put(Constants.COURSE_ENROL_LIMIT, 10);
+
+        Map<String, Object> partnerData = new HashMap<>();
+        partnerData.put(Constants.LICENCE_TYPE, Constants.LICENCE_TYPE_COURSE);
+        partnerData.put(Constants.KARMA_COIN_MULTIPLIER, 1.5);
+        partnerData.put(Constants.KARMA_POINTS, 20);
+        partnerData.put(Constants.OVER_ALL_LIMIT, 50);
+        Map<String, Object> partnerResult = new HashMap<>();
+        partnerResult.put(Constants.DATA, partnerData);
+        ApiResponse partnerResponse = new ApiResponse();
+        partnerResponse.setResult(partnerResult);
+        when(contentPartnerService.getContentDetailsByPartnerCode("PARTNER_1")).thenReturn(partnerResponse);
+        when(objectMapper.convertValue(partnerData, JsonNode.class))
+                .thenReturn(realObjectMapper.valueToTree(partnerData));
+        when(cbServerProperties.getExtCourseCompatibilityLevel()).thenReturn(7);
+
+        boolean result = (boolean) method.invoke(ciosContentService, contentNode, "PARTNER_1");
+
+        assertTrue(result);
+        assertEquals(60, contentNode.path(Constants.REQUIRED_KARMA_COINS).asInt());
+        assertEquals(7, contentNode.path(Constants.COMPATIBILITY_LEVEL).asInt());
+    }
+
+    @Test
+    void test_applyPublishTimeLicenceRules_paidCourseWithZeroKarmaCoin_setsCompatibilityLevelToZero() throws Exception {
+        Method method = applyPublishTimeLicenceRulesMethod();
+
+        ObjectNode contentNode = realObjectMapper.createObjectNode();
+        contentNode.put(Constants.COURSE_TYPE, Constants.COURSE_TYPE_PAID);
+        contentNode.put(Constants.REQUIRED_KARMA_POINTS, 0);
+        contentNode.put(Constants.COURSE_ENROL_LIMIT, 10);
+
+        Map<String, Object> partnerData = new HashMap<>();
+        partnerData.put(Constants.LICENCE_TYPE, Constants.LICENCE_TYPE_COURSE);
+        partnerData.put(Constants.KARMA_COIN_MULTIPLIER, 2.0);
+        partnerData.put(Constants.KARMA_POINTS, 0);
+        partnerData.put(Constants.OVER_ALL_LIMIT, 50);
+        Map<String, Object> partnerResult = new HashMap<>();
+        partnerResult.put(Constants.DATA, partnerData);
+        ApiResponse partnerResponse = new ApiResponse();
+        partnerResponse.setResult(partnerResult);
+        when(contentPartnerService.getContentDetailsByPartnerCode("PARTNER_1")).thenReturn(partnerResponse);
+        when(objectMapper.convertValue(partnerData, JsonNode.class))
+                .thenReturn(realObjectMapper.valueToTree(partnerData));
+        // Configured level is non-zero to prove it's only applied when karmaCoin > 0, not used here.
+        when(cbServerProperties.getExtCourseCompatibilityLevel()).thenReturn(7);
+
+        boolean result = (boolean) method.invoke(ciosContentService, contentNode, "PARTNER_1");
+
+        assertTrue(result);
+        assertEquals(0, contentNode.path(Constants.REQUIRED_KARMA_COINS).asInt());
+        assertEquals(0, contentNode.path(Constants.COMPATIBILITY_LEVEL).asInt());
+    }
+
+    @Test
+    void test_applyPublishTimeLicenceRules_paidCourseWithPositiveKarmaCoin_usesConfiguredCompatibilityLevel() throws Exception {
+        Method method = applyPublishTimeLicenceRulesMethod();
+
+        ObjectNode contentNode = realObjectMapper.createObjectNode();
+        contentNode.put(Constants.COURSE_TYPE, Constants.COURSE_TYPE_PAID);
+        contentNode.put(Constants.REQUIRED_KARMA_POINTS, 1);
+        contentNode.put(Constants.COURSE_ENROL_LIMIT, 10);
+
+        Map<String, Object> partnerData = new HashMap<>();
+        partnerData.put(Constants.LICENCE_TYPE, Constants.LICENCE_TYPE_COURSE);
+        partnerData.put(Constants.KARMA_COIN_MULTIPLIER, 1.0);
+        partnerData.put(Constants.KARMA_POINTS, 0);
+        partnerData.put(Constants.OVER_ALL_LIMIT, 50);
+        Map<String, Object> partnerResult = new HashMap<>();
+        partnerResult.put(Constants.DATA, partnerData);
+        ApiResponse partnerResponse = new ApiResponse();
+        partnerResponse.setResult(partnerResult);
+        when(contentPartnerService.getContentDetailsByPartnerCode("PARTNER_1")).thenReturn(partnerResponse);
+        when(objectMapper.convertValue(partnerData, JsonNode.class))
+                .thenReturn(realObjectMapper.valueToTree(partnerData));
+        when(cbServerProperties.getExtCourseCompatibilityLevel()).thenReturn(1);
+
+        boolean result = (boolean) method.invoke(ciosContentService, contentNode, "PARTNER_1");
+
+        assertTrue(result);
+        assertEquals(1, contentNode.path(Constants.REQUIRED_KARMA_COINS).asInt());
+        assertEquals(1, contentNode.path(Constants.COMPATIBILITY_LEVEL).asInt());
+    }
+
+    // ---- updateContentWithRequiredFields: compatibilityLevel is no longer stamped here; it is set only
+    // for paid courses under course licence in applyPublishTimeLicenceRules ----
+
+    @Test
+    void test_updateContentWithRequiredFields_doesNotSetCompatibilityLevel() throws Exception {
+        ObjectNode contentNode = realObjectMapper.createObjectNode();
+        Timestamp timestamp = new Timestamp(System.currentTimeMillis());
+        ObjectDto objectDto = new ObjectDto();
+        objectDto.setStatus(Constants.LIVE);
+
+        Method method = CiosContentServiceImpl.class.getDeclaredMethod(
+                "updateContentWithRequiredFields", ObjectNode.class, Timestamp.class, ObjectDto.class);
+        method.setAccessible(true);
+
+        method.invoke(ciosContentService, contentNode, timestamp, objectDto);
+
+        assertFalse(contentNode.has(Constants.COMPATIBILITY_LEVEL));
+    }
+
+    @Test
+    void test_updateContentWithRequiredFields_leavesExistingCompatibilityLevelUnchanged() throws Exception {
+        ObjectNode contentNode = realObjectMapper.createObjectNode();
+        contentNode.put(Constants.COMPATIBILITY_LEVEL, 1);
+        Timestamp timestamp = new Timestamp(System.currentTimeMillis());
+        ObjectDto objectDto = new ObjectDto();
+        objectDto.setStatus(Constants.LIVE);
+
+        Method method = CiosContentServiceImpl.class.getDeclaredMethod(
+                "updateContentWithRequiredFields", ObjectNode.class, Timestamp.class, ObjectDto.class);
+        method.setAccessible(true);
+
+        method.invoke(ciosContentService, contentNode, timestamp, objectDto);
+
+        assertEquals(1, contentNode.path(Constants.COMPATIBILITY_LEVEL).asInt());
     }
 
 }
