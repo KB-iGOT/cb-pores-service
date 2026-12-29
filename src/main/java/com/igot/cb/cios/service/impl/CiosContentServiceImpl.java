@@ -40,6 +40,7 @@ import org.springframework.http.*;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.sql.Timestamp;
 import java.util.*;
@@ -53,12 +54,16 @@ import org.springframework.util.CollectionUtils;
 @Slf4j
 @RequiredArgsConstructor
 public class CiosContentServiceImpl implements CiosContentService {
+    private static final String SEARCH_FAILED_MESSAGE = "Unable to search content";
     private static long environmentId = 10000000;
     private static String shardId = "1";
     private static AtomicInteger aInteger = new AtomicInteger(1);
 
     @Value("${search.result.redis.ttl}")
     private long searchResultRedisTtl;
+
+    @Value("${cios.search.max.page.size:100}")
+    private int maxSearchPageSize;
 
     private final CiosRepository ciosRepository;
 
@@ -449,6 +454,7 @@ public class CiosContentServiceImpl implements CiosContentService {
 
     @Override
     public SearchResult searchCotent(SearchCriteria searchCriteria, String authToken, String channel) {
+        validatePagination(searchCriteria);
         SearchResult searchResult = searchCotent(searchCriteria);
         ciosTelemetryService.pushSearchEvent(searchCriteria, searchResult, authToken, channel);
         return searchResult;
@@ -461,30 +467,74 @@ public class CiosContentServiceImpl implements CiosContentService {
             log.error("searchCriteria is null");
             throw new CustomException("ERROR", "Search criteria must not be null", HttpStatus.BAD_REQUEST);
         }
-        SearchResult searchResult = redisTemplate.opsForValue()
-                .get(generateRedisJwtTokenKey(searchCriteria));
+        HashMap<String, Object> filterCriteriaMap = searchCriteria.getFilterCriteriaMap();
+        if (filterCriteriaMap == null) {
+            filterCriteriaMap = new HashMap<>();
+        }
+        if (filterCriteriaMap.get(Constants.IS_ACTIVE) == null) {
+            filterCriteriaMap.put(Constants.IS_ACTIVE, true);
+        }
+        searchCriteria.setFilterCriteriaMap(filterCriteriaMap);
+        // Build the key after the default filter is set, so that reads and writes use the same key.
+        String cacheKey = generateRedisJwtTokenKey(searchCriteria);
+        SearchResult searchResult = getCachedSearchResult(cacheKey);
         if (searchResult != null) {
-            log.info("CiosContentServiceImpl::searchCotent:  search result fetched from redis");
+            log.info("CiosContentServiceImpl::searchCotent: search result fetched from redis, returned {} of {} records",
+                    searchResult.getData() == null ? 0 : searchResult.getData().size(), searchResult.getTotalCount());
             return searchResult;
         }
         try {
-            HashMap<String, Object> filterCriteriaMap = searchCriteria.getFilterCriteriaMap();
-            if (filterCriteriaMap == null) {
-                filterCriteriaMap = new HashMap<>();
-            }
-            if (filterCriteriaMap.get(Constants.IS_ACTIVE) == null) {
-                filterCriteriaMap.put(Constants.IS_ACTIVE, true);
-            }
-            searchCriteria.setFilterCriteriaMap(filterCriteriaMap);
             searchResult = esUtilService.searchDocuments(Constants.CIOS_INDEX_NAME, searchCriteria);
-            redisTemplate.opsForValue()
-                    .set(generateRedisJwtTokenKey(searchCriteria), searchResult, searchResultRedisTtl,
-                            TimeUnit.SECONDS);
+            cacheSearchResult(cacheKey, searchResult);
             return searchResult;
+        } catch (IOException e) {
+            throw new CustomException(Constants.ERROR, SEARCH_FAILED_MESSAGE, HttpStatus.INTERNAL_SERVER_ERROR);
         } catch (Exception e) {
+            log.error("CiosContentServiceImpl::searchCotent: search failed", e);
             throw new CustomException("ERROR", e.getMessage(), HttpStatus.BAD_REQUEST);
         }
+    }
 
+    /**
+     * Validates the pagination of an API search request. A page size of 0 means that the caller did not
+     * specify one, in which case the Elasticsearch default applies.
+     */
+    private void validatePagination(SearchCriteria searchCriteria) {
+        if (searchCriteria == null) {
+            throw new CustomException(Constants.ERROR, "Search criteria must not be null", HttpStatus.BAD_REQUEST);
+        }
+        if (searchCriteria.getPageNumber() < 0) {
+            throw new CustomException(Constants.ERROR, "pageNumber must not be negative", HttpStatus.BAD_REQUEST);
+        }
+        if (searchCriteria.getPageSize() < 0 || searchCriteria.getPageSize() > maxSearchPageSize) {
+            throw new CustomException(Constants.ERROR, "pageSize must be between 0 and " + maxSearchPageSize,
+                    HttpStatus.BAD_REQUEST);
+        }
+    }
+
+    /**
+     * Reads a search result from Redis. Redis failures are logged and treated as a cache miss.
+     *
+     * @return the cached result, or null if it is not available
+     */
+    private SearchResult getCachedSearchResult(String key) {
+        try {
+            return redisTemplate.opsForValue().get(key);
+        } catch (Exception e) {
+            log.error("CiosContentServiceImpl::getCachedSearchResult: redis read failed, falling back to elasticsearch", e);
+            return null;
+        }
+    }
+
+    /**
+     * Stores a search result in Redis. Redis failures are logged and never affect the search response.
+     */
+    private void cacheSearchResult(String key, SearchResult searchResult) {
+        try {
+            redisTemplate.opsForValue().set(key, searchResult, searchResultRedisTtl, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            log.error("CiosContentServiceImpl::cacheSearchResult: redis write failed", e);
+        }
     }
 
     private String generateRedisJwtTokenKey(Object requestPayload) {
@@ -623,6 +673,8 @@ public class CiosContentServiceImpl implements CiosContentService {
                     .set(generateRedisJwtTokenKey(searchCriteria), searchResult, searchResultRedisTtl,
                             TimeUnit.SECONDS);
             return searchResult;
+        } catch (IOException e) {
+            throw new CustomException(Constants.ERROR, SEARCH_FAILED_MESSAGE, HttpStatus.INTERNAL_SERVER_ERROR);
         } catch (Exception e) {
             throw new CustomException("ERROR", e.getMessage(), HttpStatus.BAD_REQUEST);
         }
