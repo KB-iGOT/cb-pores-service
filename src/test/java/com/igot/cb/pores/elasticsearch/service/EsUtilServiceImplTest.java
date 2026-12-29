@@ -1,5 +1,12 @@
 package com.igot.cb.pores.elasticsearch.service;
 
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Property;
+import org.junit.jupiter.api.function.Executable;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.Result;
 import co.elastic.clients.elasticsearch._types.ShardStatistics;
@@ -346,7 +353,7 @@ class EsUtilServiceImplTest {
     }
 
     @Test
-    void searchDocuments_shouldReturnNull_onIOException() throws IOException {
+    void searchDocuments_shouldPropagateIOException() throws IOException {
         // Arrange
         String indexName = "test-index";
         String jsonFilePath = "dummy.json"; // keep dummy, assuming method can handle it
@@ -358,11 +365,65 @@ class EsUtilServiceImplTest {
         when(elasticsearchClient.search(any(SearchRequest.class), eq(Object.class)))
                 .thenThrow(new IOException("ES failed"));
 
-        // Act
-        SearchResult result = esUtilService.searchDocuments(indexName, criteria);
+        // Act & Assert
+        IOException exception = assertThrows(IOException.class,
+                () -> esUtilService.searchDocuments(indexName, criteria));
+        assertEquals("ES failed", exception.getMessage());
+    }
 
-        // Assert
-        assertNull(result, "Expected result to be null due to IOException");
+    @Test
+    void searchDocuments_shouldLogQueryAtDebugAndRecordCountAtInfo() throws IOException {
+        SearchResponse<Object> searchResponse = new SearchResponse.Builder<Object>()
+                .took(1)
+                .timedOut(false)
+                .shards(s -> s.total(1).successful(1).failed(0).skipped(0))
+                .hits(h -> h.total(t -> t.value(25L).relation(TotalHitsRelation.Eq)).hits(Collections.emptyList()))
+                .build();
+        when(elasticsearchClient.search(any(SearchRequest.class), eq(Object.class))).thenReturn(searchResponse);
+
+        List<LogEvent> events = captureLogs(
+                () -> esUtilService.searchDocuments("test-index", new SearchCriteria()));
+
+        assertTrue(events.stream().anyMatch(event -> event.getLevel() == Level.DEBUG
+                && event.getMessage().getFormattedMessage().startsWith("Final search query")));
+        assertTrue(events.stream().noneMatch(event -> event.getLevel() != Level.DEBUG
+                && event.getMessage().getFormattedMessage().contains("Final search query")));
+        assertTrue(events.stream().anyMatch(event -> event.getLevel() == Level.INFO
+                && event.getMessage().getFormattedMessage().equals("Search on index test-index returned 0 of 25 records")));
+    }
+
+    @Test
+    void searchDocuments_shouldLogException_onIOException() throws IOException {
+        when(elasticsearchClient.search(any(SearchRequest.class), eq(Object.class)))
+                .thenThrow(new IOException("ES failed"));
+
+        List<LogEvent> events = captureLogs(() -> assertThrows(IOException.class,
+                () -> esUtilService.searchDocuments("test-index", new SearchCriteria())));
+
+        assertTrue(events.stream().anyMatch(event -> event.getLevel() == Level.ERROR
+                && event.getThrown() instanceof IOException));
+    }
+
+    private List<LogEvent> captureLogs(Executable action) {
+        List<LogEvent> events = new ArrayList<>();
+        AbstractAppender appender = new AbstractAppender("test", null, null, true, Property.EMPTY_ARRAY) {
+            @Override
+            public void append(LogEvent event) {
+                events.add(event.toImmutable());
+            }
+        };
+        appender.start();
+        Logger logger = (Logger) LogManager.getLogger(EsUtilServiceImpl.class);
+        Level originalLevel = logger.getLevel();
+        logger.addAppender(appender);
+        logger.setLevel(Level.DEBUG);
+        try {
+            assertDoesNotThrow(action);
+        } finally {
+            logger.removeAppender(appender);
+            logger.setLevel(originalLevel);
+        }
+        return events;
     }
 
 

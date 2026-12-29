@@ -3,6 +3,7 @@ package com.igot.cb.consumer;
 import com.igot.cb.cios.service.CiosContentService;
 import com.igot.cb.pores.elasticsearch.dto.SearchCriteria;
 import com.igot.cb.pores.elasticsearch.dto.SearchResult;
+import com.igot.cb.pores.elasticsearch.service.EsUtilService;
 import com.igot.cb.pores.util.Constants;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -26,6 +27,9 @@ public class ContentPartnerConsumer {
 
     @Autowired
     private CiosContentService ciosContentService;
+
+    @Autowired
+    private EsUtilService esUtilService;
 
     @Value("${content.partner.search.page-size}")
     private int pageSize;
@@ -58,7 +62,7 @@ public class ContentPartnerConsumer {
         }
     }
 
-    private void updateAllPartnerContents(String partnerId, boolean isActive) {
+    private void updateAllPartnerContents(String partnerId, boolean isActive) throws Exception {
         int page = 0;
         int size = pageSize;
         boolean continueProcessing = true;
@@ -68,11 +72,12 @@ public class ContentPartnerConsumer {
             SearchCriteria criteria = new SearchCriteria();
             HashMap<String, Object> filterMap = new HashMap<>();
             filterMap.put(Constants.FILTER_CONTENT_PARTNER_ID, partnerId);
-            filterMap.put(Constants.IS_ACTIVE, null);
+            filterMap.put(Constants.IS_ACTIVE, true);
             criteria.setFilterCriteriaMap(filterMap);
             criteria.setPageNumber(page);
             criteria.setPageSize(size);
-            SearchResult result = ciosContentService.searchCotent(criteria);
+            // Read directly from Elasticsearch: a cached result may hold an outdated partner status.
+            SearchResult result = esUtilService.searchDocuments(Constants.CIOS_INDEX_NAME, criteria);
             if (result == null || result.getData() == null || !result.getData().isArray()) {
                 log.warn("Search failed or invalid response for partnerId={}", partnerId);
                 continueProcessing = false;

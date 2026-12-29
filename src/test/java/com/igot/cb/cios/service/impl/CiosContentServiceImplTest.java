@@ -25,6 +25,7 @@ import com.igot.cb.pores.util.ApiResponse;
 import com.igot.cb.pores.util.CbServerProperties;
 import com.igot.cb.pores.util.Constants;
 
+import java.io.IOException;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.lang.reflect.InvocationTargetException;
@@ -42,11 +43,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.*;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.http.HttpEntity;
@@ -734,6 +738,184 @@ class CiosContentServiceImplTest {
 
         // Assert
         assertEquals(expectedResult, result);
+    }
+
+    static List<HashMap<String, Object>> filtersWithoutIsActive() {
+        HashMap<String, Object> nullIsActive = new HashMap<>();
+        nullIsActive.put(Constants.IS_ACTIVE, null);
+        return Arrays.asList(null, new HashMap<>(), nullIsActive);
+    }
+
+    @ParameterizedTest
+    @MethodSource("filtersWithoutIsActive")
+    void test_searchCotent_servesRepeatedSearchFromCache(HashMap<String, Object> filters) throws Exception {
+        SearchResult expectedResult = new SearchResult();
+        useInMemoryCacheWithRealKeys();
+        when(esUtilService.searchDocuments(eq(Constants.CIOS_INDEX_NAME), any())).thenReturn(expectedResult);
+
+        for (int i = 0; i < 2; i++) {
+            SearchCriteria searchCriteria = new SearchCriteria();
+            searchCriteria.setSearchString("java");
+            searchCriteria.setFilterCriteriaMap(filters == null ? null : new HashMap<>(filters));
+            assertSame(expectedResult, ciosContentService.searchCotent(searchCriteria));
+        }
+
+        verify(esUtilService, times(1)).searchDocuments(any(), any());
+    }
+
+    @Test
+    void test_searchCotent_doesNotShareCacheBetweenDifferentSearches() throws Exception {
+        useInMemoryCacheWithRealKeys();
+        when(esUtilService.searchDocuments(eq(Constants.CIOS_INDEX_NAME), any()))
+                .thenAnswer(invocation -> new SearchResult());
+
+        for (Boolean isActive : new Boolean[]{null, false}) {
+            SearchCriteria searchCriteria = new SearchCriteria();
+            HashMap<String, Object> filters = new HashMap<>();
+            filters.put(Constants.IS_ACTIVE, isActive);
+            searchCriteria.setFilterCriteriaMap(filters);
+            ciosContentService.searchCotent(searchCriteria);
+            assertEquals(isActive == null, filters.get(Constants.IS_ACTIVE));
+        }
+
+        verify(esUtilService, times(2)).searchDocuments(any(), any());
+    }
+
+    // Keys come from a real ObjectMapper: the mocked one returns null, which gives every search the same key.
+    private void useInMemoryCacheWithRealKeys() throws Exception {
+        Map<String, SearchResult> cache = new HashMap<>();
+        when(objectMapper.writeValueAsString(any()))
+                .thenAnswer(invocation -> realObjectMapper.writeValueAsString(invocation.getArgument(0)));
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get(anyString())).thenAnswer(invocation -> cache.get(invocation.<String>getArgument(0)));
+        doAnswer(invocation -> cache.put(invocation.getArgument(0), invocation.getArgument(1)))
+                .when(valueOperations).set(anyString(), any(), anyLong(), any());
+    }
+
+    @Test
+    void test_searchCotent_fallsBackToElasticsearch_whenRedisReadFails() throws Exception {
+        SearchResult expectedResult = new SearchResult();
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(valueOperations.get(anyString())).thenThrow(new RedisConnectionFailureException("redis down"));
+        when(esUtilService.searchDocuments(eq(Constants.CIOS_INDEX_NAME), any())).thenReturn(expectedResult);
+
+        assertSame(expectedResult, ciosContentService.searchCotent(new SearchCriteria()));
+    }
+
+    @Test
+    void test_searchCotent_returnsResult_whenRedisWriteFails() throws Exception {
+        SearchResult expectedResult = new SearchResult();
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        doThrow(new RedisConnectionFailureException("redis down"))
+                .when(valueOperations).set(anyString(), any(), anyLong(), any());
+        when(esUtilService.searchDocuments(eq(Constants.CIOS_INDEX_NAME), any())).thenReturn(expectedResult);
+
+        assertSame(expectedResult, ciosContentService.searchCotent(new SearchCriteria()));
+        verify(valueOperations).set(anyString(), eq(expectedResult), anyLong(), any());
+    }
+
+    @Test
+    void test_searchCotent_returnsServerErrorAndDoesNotCache_whenElasticsearchFails() throws Exception {
+        SearchCriteria searchCriteria = new SearchCriteria();
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(esUtilService.searchDocuments(eq(Constants.CIOS_INDEX_NAME), any())).thenThrow(new IOException("ES failed"));
+
+        CustomException exception = assertThrows(CustomException.class,
+                () -> ciosContentService.searchCotent(searchCriteria));
+
+        assertEquals("Unable to search content", exception.getMessage());
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, exception.getHttpStatusCode());
+        verify(valueOperations, never()).set(anyString(), any(), anyLong(), any());
+    }
+
+    @Test
+    void test_searchCotent_returnsBadRequest_whenElasticsearchRejectsQuery() throws Exception {
+        SearchCriteria searchCriteria = new SearchCriteria();
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(esUtilService.searchDocuments(eq(Constants.CIOS_INDEX_NAME), any()))
+                .thenThrow(new IllegalArgumentException("invalid query"));
+
+        CustomException exception = assertThrows(CustomException.class,
+                () -> ciosContentService.searchCotent(searchCriteria));
+
+        assertEquals(HttpStatus.BAD_REQUEST, exception.getHttpStatusCode());
+    }
+
+    @Test
+    void test_readContent_returnsServerErrorAndDoesNotCache_whenElasticsearchFails() throws Exception {
+        SearchCriteria searchCriteria = new SearchCriteria();
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(esUtilService.searchDocuments(eq(Constants.CIOS_INDEX_NAME), any())).thenThrow(new IOException("ES failed"));
+
+        CustomException exception = assertThrows(CustomException.class,
+                () -> ciosContentService.readContent(searchCriteria));
+
+        assertEquals("Unable to search content", exception.getMessage());
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, exception.getHttpStatusCode());
+        verify(valueOperations, never()).set(anyString(), any(), anyLong(), any());
+    }
+
+    @Test
+    void test_searchCotent_cachesEmptyResult() throws Exception {
+        SearchResult emptyResult = new SearchResult(realObjectMapper.createArrayNode(), new HashMap<>(), 0L);
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(esUtilService.searchDocuments(eq(Constants.CIOS_INDEX_NAME), any())).thenReturn(emptyResult);
+
+        assertSame(emptyResult, ciosContentService.searchCotent(new SearchCriteria()));
+        verify(valueOperations).set(anyString(), eq(emptyResult), anyLong(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 100})
+    void test_searchCotent_acceptsPageSizeWithinLimit(int pageSize) throws Exception {
+        ReflectionTestUtils.setField(ciosContentService, "maxSearchPageSize", 100);
+        SearchCriteria searchCriteria = new SearchCriteria();
+        searchCriteria.setPageSize(pageSize);
+        SearchResult expectedResult = new SearchResult();
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(esUtilService.searchDocuments(eq(Constants.CIOS_INDEX_NAME), any())).thenReturn(expectedResult);
+
+        assertSame(expectedResult, ciosContentService.searchCotent(searchCriteria, null, null));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "0, 101, pageSize must be between 0 and 100",
+            "0, -1, pageSize must be between 0 and 100",
+            "-1, 10, pageNumber must not be negative"})
+    void test_searchCotent_rejectsInvalidPagination(int pageNumber, int pageSize, String expectedMessage) {
+        ReflectionTestUtils.setField(ciosContentService, "maxSearchPageSize", 100);
+        SearchCriteria searchCriteria = new SearchCriteria();
+        searchCriteria.setPageNumber(pageNumber);
+        searchCriteria.setPageSize(pageSize);
+
+        CustomException exception = assertThrows(CustomException.class,
+                () -> ciosContentService.searchCotent(searchCriteria, null, null));
+
+        assertEquals(expectedMessage, exception.getMessage());
+        assertEquals(HttpStatus.BAD_REQUEST, exception.getHttpStatusCode());
+        verifyNoInteractions(redisTemplate, esUtilService, ciosTelemetryService);
+    }
+
+    @Test
+    void test_searchCotent_apiCall_rejectsNullCriteria() {
+        CustomException exception = assertThrows(CustomException.class,
+                () -> ciosContentService.searchCotent(null, null, null));
+
+        assertEquals("Search criteria must not be null", exception.getMessage());
+        assertEquals(HttpStatus.BAD_REQUEST, exception.getHttpStatusCode());
+    }
+
+    @Test
+    void test_searchCotent_internalCall_isNotLimited() throws Exception {
+        ReflectionTestUtils.setField(ciosContentService, "maxSearchPageSize", 100);
+        SearchCriteria searchCriteria = new SearchCriteria();
+        searchCriteria.setPageSize(500);
+        SearchResult expectedResult = new SearchResult();
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(esUtilService.searchDocuments(eq(Constants.CIOS_INDEX_NAME), any())).thenReturn(expectedResult);
+
+        assertSame(expectedResult, ciosContentService.searchCotent(searchCriteria));
     }
 
     /**

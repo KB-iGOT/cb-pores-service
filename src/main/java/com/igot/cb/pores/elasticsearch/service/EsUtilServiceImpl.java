@@ -145,7 +145,7 @@ public class EsUtilServiceImpl implements EsUtilService {
     }
 
     @Override
-    public SearchResult searchDocuments(String esIndexName, SearchCriteria searchCriteria) {
+    public SearchResult searchDocuments(String esIndexName, SearchCriteria searchCriteria) throws IOException {
         SearchRequest.Builder searchRequestBuilder = buildSearchRequest(searchCriteria);
         assert searchRequestBuilder != null;
         searchRequestBuilder.index(esIndexName);
@@ -162,7 +162,7 @@ public class EsUtilServiceImpl implements EsUtilService {
             }
 
             SearchRequest searchRequest = searchRequestBuilder.build();
-            log.info("Final search query: {}", searchRequest.toString());
+            log.debug("Final search query: {}", searchRequest);
             SearchResponse<Object> paginatedSearchResponse =
                     elasticsearchClient.search(searchRequest, Object.class);
             List<Map<String, Object>> paginatedResult = extractPaginatedResult(paginatedSearchResponse);
@@ -172,10 +172,12 @@ public class EsUtilServiceImpl implements EsUtilService {
             searchResult.setData(objectMapper.valueToTree(paginatedResult));
             searchResult.setFacets(fieldAggregations);
             searchResult.setTotalCount(paginatedSearchResponse.hits().total().value());
+            log.info("Search on index {} returned {} of {} records", esIndexName, paginatedResult.size(),
+                    searchResult.getTotalCount());
             return searchResult;
         } catch (IOException e) {
-            log.error("Error while fetching details from elastic search {}", e.getMessage());
-            return null;
+            log.error("Elasticsearch search failed for index: {}", esIndexName, e);
+            throw e;
         }
     }
 

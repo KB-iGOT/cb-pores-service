@@ -29,6 +29,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static com.igot.cb.pores.util.Constants.ID;
 import static org.junit.jupiter.api.Assertions.*;
@@ -491,26 +492,28 @@ class ContentPartnerServiceImplTest {
     void test_searchEntity_shortSearchString() {
         SearchCriteria searchCriteria = new SearchCriteria();
         searchCriteria.setSearchString("a");
+        ReflectionTestUtils.setField(contentPartnerService, "minSearchStringLength", 2);
 
         ApiResponse response = contentPartnerService.searchEntity(searchCriteria);
 
         assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
-        assertEquals("Minimum 3 characters are required to search", response.getParams().getErrMsg());
+        assertEquals("Minimum 2 characters are required to search", response.getParams().getErrMsg());
     }
 
     /**
      * Test the searchEntity method with a search string less than 2 characters long.
-     * This should trigger the error condition where a minimum of 3 characters are required.
+     * This should trigger the error condition where a minimum of 2 characters are required.
      */
     @Test
     void test_searchEntity_shortSearchString_2() {
         SearchCriteria searchCriteria = new SearchCriteria();
         searchCriteria.setSearchString("a");
+        ReflectionTestUtils.setField(contentPartnerService, "minSearchStringLength", 2);
 
         ApiResponse response = contentPartnerService.searchEntity(searchCriteria);
 
         assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
-        assertEquals("Minimum 3 characters are required to search", response.getParams().getErrMsg());
+        assertEquals("Minimum 2 characters are required to search", response.getParams().getErrMsg());
     }
 
     @Test
@@ -1227,5 +1230,30 @@ class ContentPartnerServiceImplTest {
         assertEquals(HttpStatus.OK, response.getResponseCode());
         verify(redisTemplate).delete(anyString());
     }
-}
 
+    @Test
+    void searchEntity_usesConfiguredMinimumLengthInValidationAndMessage() {
+        ReflectionTestUtils.setField(contentPartnerService, "minSearchStringLength", 4);
+        SearchCriteria searchCriteria = new SearchCriteria();
+        searchCriteria.setSearchString("abc");
+
+        ApiResponse response = contentPartnerService.searchEntity(searchCriteria);
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getResponseCode());
+        assertEquals("Minimum 4 characters are required to search", response.getParams().getErrMsg());
+        verifyNoInteractions(esUtilService);
+    }
+
+    @Test
+    void searchEntity_acceptsSearchStringOfMinimumLength() throws Exception {
+        ReflectionTestUtils.setField(contentPartnerService, "minSearchStringLength", 2);
+        SearchCriteria searchCriteria = new SearchCriteria();
+        searchCriteria.setSearchString("ab");
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        when(esUtilService.searchDocuments(any(), any())).thenReturn(new SearchResult());
+
+        ApiResponse response = contentPartnerService.searchEntity(searchCriteria);
+
+        assertEquals(HttpStatus.OK, response.getResponseCode());
+    }
+}

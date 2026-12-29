@@ -52,6 +52,9 @@ public class ContentPartnerServiceImpl implements ContentPartnerService {
     @Value("${search.result.redis.ttl}")
     private long searchResultRedisTtl;
 
+    @Value("${content.partner.search.min.length:2}")
+    private int minSearchStringLength;
+
     public ContentPartnerServiceImpl(
             PayloadValidation payloadValidation,
             ContentPartnerRepository entityRepository,
@@ -361,8 +364,8 @@ public class ContentPartnerServiceImpl implements ContentPartnerService {
         log.info("ContentPartnerServiceImpl::searchEntity:searching the content partner");
         String searchString = searchCriteria.getSearchString();
         ApiResponse response = ProjectUtil.createDefaultResponse(Constants.API_PARTNER_SEARCH);
-        if (searchString != null && searchString.length() < 2) {
-            response.getParams().setErrMsg("Minimum 3 characters are required to search");
+        if (searchString != null && searchString.length() < minSearchStringLength) {
+            response.getParams().setErrMsg("Minimum " + minSearchStringLength + " characters are required to search");
             response.getParams().setStatus(Constants.FAILED);
             response.setResponseCode(HttpStatus.BAD_REQUEST);
             return response;
